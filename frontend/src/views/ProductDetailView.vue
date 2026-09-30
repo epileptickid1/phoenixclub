@@ -1,0 +1,385 @@
+<script setup>
+import { ref, onMounted } from 'vue';
+import { useRoute } from 'vue-router';
+import api from '../api';
+
+const route = useRoute();
+const productId = route.params.id;
+
+const product = ref(null);
+const activeImageUrl = ref('');
+const loading = ref(true);
+const error = ref('');
+
+const fetchProduct = async () => {
+  try {
+    loading.value = true;
+    const res = await api.get(`/products/${productId}`);
+    product.value = res.data;
+
+    // Встановлюємо активне велике фото
+    if (product.value.main_image_url) {
+      activeImageUrl.value = product.value.main_image_url;
+    } else if (product.value.images && product.value.images.length > 0) {
+      activeImageUrl.value = product.value.images[0].image_url;
+    }
+  } catch (err) {
+    error.value = 'Не вдалося знайти інформацію про товар';
+    console.error(err);
+  } finally {
+    loading.value = false;
+  }
+};
+
+const selectImage = (url) => {
+  activeImageUrl.value = url;
+};
+
+onMounted(() => {
+  fetchProduct();
+});
+</script>
+
+<template>
+  <div class="product-page">
+    <div v-if="loading" class="state-msg">ЗАВАНТАЖЕННЯ ТОВАРУ...</div>
+    <div v-else-if="error" class="state-msg error">{{ error }}</div>
+    <div v-else-if="product" class="product-container">
+      
+      <!-- Хлібні крихти -->
+      <div class="breadcrumbs">
+        <router-link to="/">ГОЛОВНА</router-link>
+        <span>/</span>
+        <span class="active">{{ product.name }}</span>
+      </div>
+
+      <div class="product-layout">
+        <!-- Ліва колонка: Галерея фотографій -->
+        <div class="gallery-section">
+          <div class="main-image-frame">
+            <img 
+              v-if="activeImageUrl" 
+              :src="'http://localhost:8000' + activeImageUrl" 
+              :alt="product.name" 
+              class="main-img" 
+            />
+            <div v-else class="no-img">НЕМАЄ ФОТО</div>
+            
+            <div v-if="product.discount_price" class="sale-badge">SALE</div>
+          </div>
+
+          <!-- Список мініатюр усіх фотографій -->
+          <div v-if="product.images && product.images.length > 1" class="thumbnails-row">
+            <div 
+              v-for="img in product.images" 
+              :key="img.id" 
+              class="thumb-box"
+              :class="{ active: activeImageUrl === img.image_url }"
+              @click="selectImage(img.image_url)"
+            >
+              <img :src="'http://localhost:8000' + img.image_url" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Права колонка: Інформація та покупка -->
+        <div class="info-section">
+          <div class="condition-badge">
+            <span v-if="product.is_used" class="pre-owned">ВЖИВАНИЙ (Б/В)</span>
+            <span v-else class="brand-new">НОВИЙ</span>
+          </div>
+
+          <h1 class="product-title">{{ product.name }}</h1>
+
+          <div class="stock-status" :class="{ out: product.stock <= 0 }">
+            {{ product.stock > 0 ? 'В НАЯВНОСТІ' : 'НЕМАЄ В НАЯВНОСТІ' }}
+          </div>
+
+          <!-- Блок ціни -->
+          <div class="price-box">
+            <template v-if="product.discount_price">
+              <span class="old-price">{{ Number(product.price).toFixed(2) }} ₴</span>
+              <span class="main-price discount">{{ Number(product.discount_price).toFixed(2) }} ₴</span>
+            </template>
+            <template v-else>
+              <span class="main-price">{{ Number(product.price).toFixed(2) }} ₴</span>
+            </template>
+          </div>
+
+          <div class="actions-row">
+            <button class="buy-btn" :disabled="product.stock <= 0">
+              {{ product.stock > 0 ? 'ДОДАТИ В КОШИК' : 'РОЗПРОДАНО' }}
+            </button>
+          </div>
+
+          <!-- Повний опис -->
+          <div class="description-block">
+            <h3>ОПИС ТОВАРУ</h3>
+            <p class="description-text">
+              {{ product.description || 'Опис відсутній для цього товару.' }}
+            </p>
+          </div>
+
+          <!-- Технічні характеристики -->
+          <div v-if="product.specifications" class="specs-block">
+            <h3>ТЕХНІЧНІ ХАРАКТЕРИСТИКИ</h3>
+            <pre class="specs-text">{{ product.specifications }}</pre>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.product-page {
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.breadcrumbs {
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  display: flex;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.breadcrumbs .active {
+  color: var(--accent-orange);
+}
+
+.product-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 48px;
+}
+
+/* Галерея */
+.gallery-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.main-image-frame {
+  width: 100%;
+  height: 480px;
+  background-color: #f4f4f5;
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.main-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  padding: 16px;
+}
+
+.no-img {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.sale-badge {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  background: #dc2626;
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 0.85rem;
+  padding: 6px 12px;
+  letter-spacing: 0.08em;
+}
+
+.thumbnails-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.thumb-box {
+  width: 80px;
+  height: 80px;
+  background-color: #f4f4f5;
+  border: 2px solid var(--border);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.thumb-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.thumb-box.active {
+  border-color: var(--accent-orange);
+}
+
+/* Інформація про товар */
+.info-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.condition-badge {
+  margin-bottom: 12px;
+}
+
+.brand-new {
+  background-color: #ecfdf5;
+  color: #065f46;
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  padding: 4px 10px;
+  border: 1px solid #a7f3d0;
+}
+
+.pre-owned {
+  background-color: #fff7ed;
+  color: #9a3412;
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  padding: 4px 10px;
+  border: 1px solid #fed7aa;
+}
+
+.product-title {
+  font-size: 2rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: #111827;
+  margin-bottom: 12px;
+  line-height: 1.2;
+}
+
+.stock-status {
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #059669;
+  margin-bottom: 20px;
+}
+
+.stock-status.out {
+  color: #dc2626;
+}
+
+.price-box {
+  background-color: #f9fafb;
+  border: 1px solid var(--border);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 24px;
+}
+
+.old-price {
+  font-size: 0.95rem;
+  color: #9ca3af;
+  text-decoration: line-through;
+  margin-bottom: 2px;
+}
+
+.main-price {
+  font-size: 2.2rem;
+  font-weight: 900;
+  color: #111827;
+}
+
+.main-price.discount {
+  color: #dc2626;
+}
+
+.actions-row {
+  margin-bottom: 32px;
+}
+
+.buy-btn {
+  width: 100%;
+  background-color: var(--accent-orange);
+  color: #ffffff;
+  border: none;
+  padding: 16px;
+  font-size: 0.95rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.buy-btn:hover {
+  background-color: var(--accent-orange-hover);
+}
+
+.buy-btn:disabled {
+  background-color: #e5e7eb;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+
+.description-block, .specs-block {
+  border-top: 1px solid var(--border);
+  padding-top: 20px;
+  margin-top: 16px;
+}
+
+h3 {
+  font-size: 0.85rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: #111827;
+  margin-bottom: 10px;
+}
+
+.description-text {
+  color: #4b5563;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
+.specs-text {
+  font-family: inherit;
+  color: #4b5563;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  background: #f9fafb;
+  border: 1px solid var(--border);
+  padding: 14px;
+}
+
+.state-msg {
+  padding: 60px 0;
+  font-weight: 800;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.state-msg.error {
+  color: #dc2626;
+}
+
+@media (max-width: 850px) {
+  .product-layout {
+    grid-template-columns: 1fr;
+    gap: 32px;
+  }
+}
+</style>

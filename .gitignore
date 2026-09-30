@@ -1,0 +1,36 @@
+# Віртуальне оточення Python (дуже важке, не пушити)
+backend/venv/
+venv/
+ENV/
+env/
+
+# Кеш Python
+__pycache__/
+*.py[cod]
+*$py.class
+backend/**/__pycache__/
+
+# Залежності Node.js (десятки тисяч непотрібних файлів)
+frontend/node_modules/
+node_modules/
+
+# Збірка Vite
+frontend/dist/
+dist/
+
+# Завантажені користувацькі фотографії (опціонально, якщо не хочеш викладати клієнтські фото)
+backend/app/static/uploads/*
+!backend/app/static/uploads/.gitkeep
+
+# Файли змінних середовища з паролями
+.env
+.env.local
+backend/.env
+
+# Файли IDE та операційної системи
+.vscode/
+.idea/
+*.suo
+*.user
+Thumbs.db
+Desktop.ini
