@@ -147,6 +147,38 @@ class OrderResponse(OrderBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CheckoutItem(BaseModel):
+    product_id: int
+    quantity: int = 1
+
+
+class CheckoutRequest(BaseModel):
+    first_name: str
+    last_name: str
+    phone: str
+    email: Optional[str] = None
+    items: List[CheckoutItem]
+
+
+class OrderStatusUpdate(BaseModel):
+    status: str
+
+
+class AdminOrderResponse(BaseModel):
+    id: int
+    customer_id: int
+    customer_name: str
+    customer_phone: str
+    customer_email: Optional[str] = None
+    status: str
+    total_amount: Decimal
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+    items: List[dict] = []
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 # ---------------------------------------------------------------------------
 # Ремонт
 # ---------------------------------------------------------------------------

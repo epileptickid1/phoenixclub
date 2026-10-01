@@ -1,17 +1,34 @@
 <script setup>
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
+import api from '../api';
 
 const router = useRouter();
+const username = ref('');
 const password = ref('');
 const error = ref('');
+const loading = ref(false);
 
-const handleLogin = () => {
-  if (password.value === 'admin123') { // тестовий пароль входу
-    localStorage.setItem('admin_token', 'phoenix_admin_secret_2026');
+const handleLogin = async () => {
+  try {
+    loading.value = true;
+    error.value = '';
+    const res = await api.post('/auth/login', {
+      username: username.value,
+      password: password.value,
+    });
+    localStorage.setItem('auth_token', res.data.access_token);
     router.push('/admin');
-  } else {
-    error.value = 'Невірний пароль доступу';
+  } catch (err) {
+    if (err.response?.status === 401) {
+      error.value = 'Невірне ім\'я користувача або пароль';
+    } else if (err.response?.status === 429) {
+      error.value = 'Забагато спроб. Зачекайте хвилину.';
+    } else {
+      error.value = 'Помилка з\'єднання з сервером';
+    }
+  } finally {
+    loading.value = false;
   }
 };
 </script>
@@ -20,11 +37,14 @@ const handleLogin = () => {
   <div class="login-wrapper">
     <div class="login-card">
       <h2>ВХІД ДО ПАНЕЛІ УПРАВЛІННЯ</h2>
-      <p>Введіть ключ адміністратора для управління каталогом</p>
+      <p>Введіть облікові дані адміністратора</p>
       <form @submit.prevent="handleLogin">
-        <input v-model="password" type="password" placeholder="Пароль доступу" required />
+        <input v-model="username" type="text" placeholder="Ім'я користувача" required autocomplete="username" />
+        <input v-model="password" type="password" placeholder="Пароль" required autocomplete="current-password" />
         <span v-if="error" class="err">{{ error }}</span>
-        <button type="submit">УВІЙТИ</button>
+        <button type="submit" :disabled="loading">
+          {{ loading ? 'ВХІД...' : 'УВІЙТИ' }}
+        </button>
       </form>
     </div>
   </div>
@@ -69,9 +89,14 @@ button {
   font-weight: 800;
   cursor: pointer;
 }
+button:disabled {
+  background: #d1d5db;
+  cursor: not-allowed;
+}
 .err {
-  color: red;
+  color: #dc2626;
   font-size: 0.75rem;
+  font-weight: 600;
   display: block;
   margin-bottom: 8px;
 }

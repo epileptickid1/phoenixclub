@@ -1,7 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import axios from 'axios';
 import api from '../api';
 
 const router = useRouter();
@@ -56,9 +55,35 @@ const loadProducts = async () => {
   }
 };
 
+const ordersList = ref([]);
+const loadingOrders = ref(false);
+
+const loadOrders = async () => {
+  try {
+    loadingOrders.value = true;
+    const res = await api.get('/admin/orders');
+    ordersList.value = res.data;
+  } catch (err) {
+    errorMessage.value = 'Помилка завантаження замовлень: ' + (err.response?.data?.detail || err.message);
+  } finally {
+    loadingOrders.value = false;
+  }
+};
+
+const changeOrderStatus = async (orderId, newStatus) => {
+  try {
+    await api.put(`/admin/orders/${orderId}/status`, { status: newStatus });
+    const order = ordersList.value.find(o => o.id === orderId);
+    if (order) order.status = newStatus;
+  } catch (err) {
+    errorMessage.value = 'Не вдалося оновити статус замовлення';
+  }
+};
+
 onMounted(() => {
   loadCategories();
   loadProducts();
+  loadOrders();
 });
 
 const onFilesSelected = (event) => {
@@ -93,7 +118,7 @@ const removeImage = (index) => {
 };
 
 const handleLogout = () => {
-  localStorage.removeItem('admin_token');
+  localStorage.removeItem('auth_token');
   router.push('/');
 };
 
@@ -121,10 +146,9 @@ const submitProduct = async () => {
       formData.append('images', item.file);
     });
 
-    await axios.post('http://localhost:8000/api/admin/products', formData, {
+    await api.post('/admin/products', formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
-        'X-Admin-Token': localStorage.getItem('admin_token')
       }
     });
 
@@ -146,18 +170,16 @@ const submitProduct = async () => {
   }
 };
 
-// Швидке перемикання статусу наявності товару
 const toggleStock = async (product) => {
   try {
     const newStock = product.stock > 0 ? 0 : 1;
-    await axios.put(`http://localhost:8000/api/admin/products/${product.id}`, {
+    await api.put(`/admin/products/${product.id}`, {
       stock: newStock
-    }, {
-      headers: { 'X-Admin-Token': localStorage.getItem('admin_token') }
     });
     product.stock = newStock;
   } catch (err) {
-    alert('Не вдалося змінити статус наявності');
+    statusMessage.value = '';
+    errorMessage.value = 'Не вдалося змінити статус наявності';
   }
 };
 
@@ -176,21 +198,20 @@ const openEditModal = (product) => {
 
 const saveProductEdit = async () => {
   try {
-    await axios.put(`http://localhost:8000/api/admin/products/${editingProduct.value.id}`, {
+    await api.put(`/admin/products/${editingProduct.value.id}`, {
       name: editingProduct.value.name,
       category_id: editingProduct.value.category_id,
       price: editingProduct.value.price,
       discount_price: editingProduct.value.discount_price ? Number(editingProduct.value.discount_price) : null,
       stock: editingProduct.value.stock,
       is_used: editingProduct.value.is_used
-    }, {
-      headers: { 'X-Admin-Token': localStorage.getItem('admin_token') }
     });
 
     editingProduct.value = null;
     loadProducts();
   } catch (err) {
-    alert('Помилка при збереженні змін');
+    statusMessage.value = '';
+    errorMessage.value = 'Помилка при збереженні змін';
   }
 };
 
@@ -198,12 +219,11 @@ const saveProductEdit = async () => {
 const deleteProduct = async (id) => {
   if (!confirm('Ви дійсно бажаєте видалити цей товар назавжди?')) return;
   try {
-    await axios.delete(`http://localhost:8000/api/admin/products/${id}`, {
-      headers: { 'X-Admin-Token': localStorage.getItem('admin_token') }
-    });
+    await api.delete(`/admin/products/${id}`);
     loadProducts();
   } catch (err) {
-    alert('Помилка при видаленні товару');
+    statusMessage.value = '';
+    errorMessage.value = 'Помилка при видаленні товару';
   }
 };
 </script>
@@ -262,7 +282,7 @@ const deleteProduct = async (id) => {
               <td class="photo-cell">
                 <img 
                   v-if="item.main_image_url" 
-                  :src="'http://localhost:8000' + item.main_image_url" 
+                  :src="item.main_image_url" 
                   class="thumb-img" 
                 />
                 <span v-else class="no-img-badge">НЕМАЄ</span>
@@ -394,7 +414,56 @@ const deleteProduct = async (id) => {
 
     <!-- ВКЛАДКА 3: Замовлення -->
     <div v-if="currentTab === 'orders'" class="tab-content">
-      <div class="empty-state">Список замовлень наразі порожній.</div>
+      <div v-if="loadingOrders" class="empty-state">ЗАВАНТАЖЕННЯ СПИСКУ ЗАМОВЛЕНЬ...</div>
+      <div v-else-if="ordersList.length === 0" class="empty-state">Список замовлень наразі порожній.</div>
+
+      <div v-else class="table-responsive">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>№</th>
+              <th>ДАТА</th>
+              <th>КЛІЄНТ</th>
+              <th>ТЕЛЕФОН / EMAIL</th>
+              <th>СКЛАД ЗАМОВЛЕННЯ</th>
+              <th>СУМА</th>
+              <th>СТАТУС</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="order in ordersList" :key="order.id">
+              <td><strong>#{{ order.id }}</strong></td>
+              <td>{{ new Date(order.created_at).toLocaleDateString('uk-UA') }}</td>
+              <td><strong>{{ order.customer_name }}</strong></td>
+              <td>
+                <div>{{ order.customer_phone }}</div>
+                <small v-if="order.customer_email" class="sub-condition">{{ order.customer_email }}</small>
+              </td>
+              <td>
+                <ul class="order-items-bullet">
+                  <li v-for="(it, idx) in order.items" :key="idx">
+                    {{ it.product_name }} × {{ it.quantity }} ({{ it.price }} ₴)
+                  </li>
+                </ul>
+              </td>
+              <td><strong>{{ Number(order.total_amount).toFixed(2) }} ₴</strong></td>
+              <td>
+                <select
+                  class="status-select"
+                  :value="order.status"
+                  @change="changeOrderStatus(order.id, $event.target.value)"
+                >
+                  <option value="новий">Новий</option>
+                  <option value="підтверджено">Підтверджено</option>
+                  <option value="відправлено">Відправлено</option>
+                  <option value="виконано">Виконано</option>
+                  <option value="скасовано">Скасовано</option>
+                </select>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <!-- Модальне вікно швидкого редагування товару -->
@@ -864,5 +933,24 @@ input:focus, select:focus, textarea:focus {
   padding: 10px 18px;
   font-weight: 800;
   cursor: pointer;
+}
+
+.order-items-bullet {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.order-items-bullet li {
+  padding: 2px 0;
+}
+
+.status-select {
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: #f9fafb;
 }
 </style>

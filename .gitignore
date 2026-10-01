@@ -28,6 +28,7 @@ backend/app/static/uploads/*
 backend/.env
 
 # Файли IDE та операційної системи
+.vs/
 .vscode/
 .idea/
 *.suo

@@ -38,7 +38,7 @@
         <span class="block-link">ДИВИТИСЬ КАТАЛОГ →</span>
       </router-link>
 
-      <div class="category-block service-block" @click="alert('Зверніться до майстра для діагностики або чистки!')">
+      <div class="category-block service-block">
         <div class="block-header service-header">СЕРВІСНИЙ ВІДДІЛ</div>
         <h3>ДІАГНОСТИКА ТА РЕМОНТ</h3>
         <p>Очищення від пилу, заміна термопасти та рідкого металу, ремонт стиків і роз'ємів</p>

@@ -1,6 +1,9 @@
-from datetime import datetime
 from decimal import Decimal
+from datetime import datetime
 from typing import List, Optional
+from sqlalchemy import Integer, ForeignKey, Numeric, Boolean, DateTime, Unicode, UnicodeText, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+#from app.database import Base
 
 from sqlalchemy import (
     Boolean,
@@ -43,9 +46,10 @@ class Product(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"), nullable=False)
     platform_id: Mapped[Optional[int]] = mapped_column(ForeignKey("platforms.id"), nullable=True)
-    name: Mapped[str] = mapped_column(String(255), nullable=False)
-    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    specifications: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    name: Mapped[str] = mapped_column(Unicode(255), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(UnicodeText, nullable=True)
+    specifications: Mapped[Optional[str]] = mapped_column(UnicodeText, nullable=True)
+    
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     discount_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
     stock: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
