@@ -1,7 +1,10 @@
 <script setup>
 import { ref, watch, onMounted, computed } from 'vue';
+import { useRoute } from 'vue-router';
 import api from '../api';
+import { addToCart } from '../cart';
 
+const route = useRoute();
 const props = defineProps({
   slug: {
     type: String,
@@ -9,37 +12,75 @@ const props = defineProps({
   }
 });
 
-// Реальні ID категорій із вашої бази даних
-const categoryMap = {
-  consoles: { id: 2, title: 'КОНСОЛІ' },
-  games: { id: 4, title: 'ІГРИ' },
-  accessories: { id: 6, title: 'АКСЕСУАРИ' }
-};
-
-const currentMeta = computed(() => categoryMap[props.slug] || { id: null, title: 'КАТАЛОГ' });
-
+const categories = ref([]);
 const products = ref([]);
 const loading = ref(true);
+const addedIds = ref(new Set());
+
+// Fetch categories from API and match by slug-like name
+const fetchCategories = async () => {
+  try {
+    const res = await api.get('/categories');
+    categories.value = res.data;
+  } catch (err) {
+    // Categories will be empty, title falls back to 'КАТАЛОГ'
+  }
+};
+
+const slugMap = {
+  consoles: 'Консолі',
+  games: 'Ігри',
+  accessories: 'Аксесуари',
+};
+
+const currentCategory = computed(() => {
+  const targetName = slugMap[props.slug];
+  if (!targetName) return null;
+  return categories.value.find(
+    (c) => c.name.toLowerCase() === targetName.toLowerCase()
+  ) || null;
+});
+
+const pageTitle = computed(() => {
+  if (route.query.q) {
+    return `ПОШУК: "${route.query.q}"`;
+  }
+  return currentCategory.value?.name?.toUpperCase() || slugMap[props.slug]?.toUpperCase() || 'КАТАЛОГ';
+});
 
 const fetchCategoryProducts = async () => {
   try {
     loading.value = true;
-    const cat = currentMeta.value;
-    const url = cat.id ? `/products?category_id=${cat.id}` : '/products';
+    const cat = currentCategory.value;
+    const params = new URLSearchParams();
+    if (cat?.id) params.append('category_id', cat.id);
+    if (route.query.q) params.append('q', route.query.q);
+    const qs = params.toString();
+    const url = qs ? `/products?${qs}` : '/products';
     const res = await api.get(url);
     products.value = res.data;
   } catch (err) {
-    console.error('Помилка завантаження товарів:', err);
+    // Products will remain empty
   } finally {
     loading.value = false;
   }
 };
 
-watch(() => props.slug, () => {
+const handleAddToCart = (product) => {
+  addToCart(product);
+  addedIds.value.add(product.id);
+  setTimeout(() => {
+    addedIds.value.delete(product.id);
+  }, 1500);
+};
+
+watch(() => [props.slug, route.query.q], async () => {
+  await fetchCategories();
   fetchCategoryProducts();
 });
 
-onMounted(() => {
+onMounted(async () => {
+  await fetchCategories();
   fetchCategoryProducts();
 });
 </script>
@@ -50,9 +91,9 @@ onMounted(() => {
       <div class="breadcrumbs">
         <router-link to="/">ГОЛОВНА</router-link>
         <span>/</span>
-        <span class="active">{{ currentMeta.title }}</span>
+        <span class="active">{{ pageTitle }}</span>
       </div>
-      <h1 class="page-title">{{ currentMeta.title }}</h1>
+      <h1 class="page-title">{{ pageTitle }}</h1>
     </div>
 
     <div v-if="loading" class="state-message">ЗАВАНТАЖЕННЯ ДАНИХ...</div>
@@ -66,7 +107,7 @@ onMounted(() => {
         <router-link :to="'/product/' + product.id" class="product-image-wrapper">
           <img 
             v-if="product.main_image_url" 
-            :src="'http://localhost:8000' + product.main_image_url" 
+            :src="product.main_image_url" 
             :alt="product.name" 
             class="product-image" 
           />
@@ -104,8 +145,12 @@ onMounted(() => {
                 <span class="price">{{ Number(product.price).toFixed(2) }} ₴</span>
               </template>
             </div>
-            <button class="buy-btn" :disabled="product.stock <= 0">
-              {{ product.stock > 0 ? 'ДО КОШИКА' : 'РОЗПРОДАНО' }}
+            <button
+              class="buy-btn"
+              :disabled="product.stock <= 0"
+              @click="handleAddToCart(product)"
+            >
+              {{ product.stock <= 0 ? 'РОЗПРОДАНО' : (addedIds.has(product.id) ? 'ДОДАНО ✓' : 'ДО КОШИКА') }}
             </button>
           </div>
         </div>
@@ -337,5 +382,15 @@ onMounted(() => {
   background-color: #e5e7eb;
   color: #9ca3af;
   cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .products-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .page-title {
+    font-size: 1.4rem;
+  }
 }
 </style>

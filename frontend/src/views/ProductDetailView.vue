@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../api';
+import { addToCart } from '../cart';
 
 const route = useRoute();
 const productId = route.params.id;
@@ -10,6 +11,17 @@ const product = ref(null);
 const activeImageUrl = ref('');
 const loading = ref(true);
 const error = ref('');
+const isAdded = ref(false);
+
+const handleAddToCart = () => {
+  if (product.value) {
+    addToCart(product.value);
+    isAdded.value = true;
+    setTimeout(() => {
+      isAdded.value = false;
+    }, 1500);
+  }
+};
 
 const fetchProduct = async () => {
   try {
@@ -17,7 +29,7 @@ const fetchProduct = async () => {
     const res = await api.get(`/products/${productId}`);
     product.value = res.data;
 
-    // Встановлюємо активне велике фото
+    
     if (product.value.main_image_url) {
       activeImageUrl.value = product.value.main_image_url;
     } else if (product.value.images && product.value.images.length > 0) {
@@ -41,95 +53,86 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="product-page">
-    <div v-if="loading" class="state-msg">ЗАВАНТАЖЕННЯ ТОВАРУ...</div>
-    <div v-else-if="error" class="state-msg error">{{ error }}</div>
-    <div v-else-if="product" class="product-container">
-      
-      <!-- Хлібні крихти -->
-      <div class="breadcrumbs">
-        <router-link to="/">ГОЛОВНА</router-link>
-        <span>/</span>
-        <span class="active">{{ product.name }}</span>
-      </div>
+    <div class="product-page">
+        <div v-if="loading" class="state-msg">ЗАВАНТАЖЕННЯ ТОВАРУ...</div>
+        <div v-else-if="error" class="state-msg error">{{ error }}</div>
+        <div v-else-if="product" class="product-container">
 
-      <div class="product-layout">
-        <!-- Ліва колонка: Галерея фотографій -->
-        <div class="gallery-section">
-          <div class="main-image-frame">
-            <img 
-              v-if="activeImageUrl" 
-              :src="'http://localhost:8000' + activeImageUrl" 
-              :alt="product.name" 
-              class="main-img" 
-            />
-            <div v-else class="no-img">НЕМАЄ ФОТО</div>
-            
-            <div v-if="product.discount_price" class="sale-badge">SALE</div>
-          </div>
-
-          <!-- Список мініатюр усіх фотографій -->
-          <div v-if="product.images && product.images.length > 1" class="thumbnails-row">
-            <div 
-              v-for="img in product.images" 
-              :key="img.id" 
-              class="thumb-box"
-              :class="{ active: activeImageUrl === img.image_url }"
-              @click="selectImage(img.image_url)"
-            >
-              <img :src="'http://localhost:8000' + img.image_url" />
+            <div class="breadcrumbs">
+                <router-link to="/">ГОЛОВНА</router-link>
+                <span>/</span>
+                <span class="active">{{ product.name }}</span>
             </div>
-          </div>
+
+            <div class="product-layout">
+
+                <div class="gallery-section">
+                    <div class="main-image-frame">
+                        <img v-if="activeImageUrl"
+                             :src="activeImageUrl"
+                             :alt="product.name"
+                             class="main-img" />
+                        <div v-else class="no-img">НЕМАЄ ФОТО</div>
+
+                        <div v-if="product.discount_price" class="sale-badge">SALE</div>
+                    </div>
+
+                    
+                    <div v-if="product.images && product.images.length > 1" class="thumbnails-row">
+                        <div v-for="img in product.images"
+                             :key="img.id"
+                             class="thumb-box"
+                             :class="{ active: activeImageUrl === img.image_url }"
+                             @click="selectImage(img.image_url)">
+                            <img :src="img.image_url" />
+                        </div>
+                    </div>
+                </div>
+
+                <div class="info-section">
+                    <div class="condition-badge">
+                        <span v-if="product.is_used" class="pre-owned">ВЖИВАНИЙ (Б/В)</span>
+                        <span v-else class="brand-new">НОВИЙ</span>
+                    </div>
+
+                    <h1 class="product-title">{{ product.name }}</h1>
+
+                    <div class="stock-status" :class="{ out: product.stock <= 0 }">
+                        {{ product.stock > 0 ? 'В НАЯВНОСТІ' : 'НЕМАЄ В НАЯВНОСТІ' }}
+                    </div>
+
+                    <div class="price-box">
+                        <template v-if="product.discount_price">
+                            <span class="old-price">{{ Number(product.price).toFixed(2) }} ₴</span>
+                            <span class="main-price discount">{{ Number(product.discount_price).toFixed(2) }} ₴</span>
+                        </template>
+                        <template v-else>
+                            <span class="main-price">{{ Number(product.price).toFixed(2) }} ₴</span>
+                        </template>
+                    </div>
+
+                    <div class="actions-row">
+                        <button class="buy-btn" :disabled="product.stock <= 0" @click="handleAddToCart">
+                            {{ product.stock > 0 ? (isAdded ? 'ДОДАНО В КОШИК ✓' : 'ДОДАТИ В КОШИК') : 'РОЗПРОДАНО' }}
+                        </button>
+                    </div>
+
+                    <div class="description-block">
+                        <h3>ОПИС ТОВАРУ</h3>
+                        <p class="description-text">
+                            {{ product.description || 'Опис відсутній для цього товару.' }}
+                        </p>
+                    </div>
+
+                    <div v-if="product.specifications" class="specs-block">
+                        <h3>ТЕХНІЧНІ ХАРАКТЕРИСТИКИ</h3>
+                        <pre class="specs-text">{{ product.specifications }}</pre>
+                    </div>
+                </div>
+            </div>
+
         </div>
-
-        <!-- Права колонка: Інформація та покупка -->
-        <div class="info-section">
-          <div class="condition-badge">
-            <span v-if="product.is_used" class="pre-owned">ВЖИВАНИЙ (Б/В)</span>
-            <span v-else class="brand-new">НОВИЙ</span>
-          </div>
-
-          <h1 class="product-title">{{ product.name }}</h1>
-
-          <div class="stock-status" :class="{ out: product.stock <= 0 }">
-            {{ product.stock > 0 ? 'В НАЯВНОСТІ' : 'НЕМАЄ В НАЯВНОСТІ' }}
-          </div>
-
-          <!-- Блок ціни -->
-          <div class="price-box">
-            <template v-if="product.discount_price">
-              <span class="old-price">{{ Number(product.price).toFixed(2) }} ₴</span>
-              <span class="main-price discount">{{ Number(product.discount_price).toFixed(2) }} ₴</span>
-            </template>
-            <template v-else>
-              <span class="main-price">{{ Number(product.price).toFixed(2) }} ₴</span>
-            </template>
-          </div>
-
-          <div class="actions-row">
-            <button class="buy-btn" :disabled="product.stock <= 0">
-              {{ product.stock > 0 ? 'ДОДАТИ В КОШИК' : 'РОЗПРОДАНО' }}
-            </button>
-          </div>
-
-          <!-- Повний опис -->
-          <div class="description-block">
-            <h3>ОПИС ТОВАРУ</h3>
-            <p class="description-text">
-              {{ product.description || 'Опис відсутній для цього товару.' }}
-            </p>
-          </div>
-
-          <!-- Технічні характеристики -->
-          <div v-if="product.specifications" class="specs-block">
-            <h3>ТЕХНІЧНІ ХАРАКТЕРИСТИКИ</h3>
-            <pre class="specs-text">{{ product.specifications }}</pre>
-          </div>
-        </div>
-      </div>
-
     </div>
-  </div>
 </template>
 
 <style scoped>
@@ -158,7 +161,7 @@ onMounted(() => {
   gap: 48px;
 }
 
-/* Галерея */
+
 .gallery-section {
   display: flex;
   flex-direction: column;
@@ -229,7 +232,7 @@ onMounted(() => {
   border-color: var(--accent-orange);
 }
 
-/* Інформація про товар */
+
 .info-section {
   display: flex;
   flex-direction: column;
