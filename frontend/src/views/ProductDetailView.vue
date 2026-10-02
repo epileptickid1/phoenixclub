@@ -1,11 +1,11 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../api';
 import { addToCart } from '../cart';
 
 const route = useRoute();
-const productId = route.params.id;
+let requestId = 0;
 
 const product = ref(null);
 const activeImageUrl = ref('');
@@ -24,9 +24,14 @@ const handleAddToCart = () => {
 };
 
 const fetchProduct = async () => {
+  const currentRequest = ++requestId;
+  error.value = '';
+  activeImageUrl.value = '';
+  isAdded.value = false;
   try {
     loading.value = true;
-    const res = await api.get(`/products/${productId}`);
+    const res = await api.get(`/products/${route.params.id}`);
+    if (currentRequest !== requestId) return;
     product.value = res.data;
 
     
@@ -36,10 +41,11 @@ const fetchProduct = async () => {
       activeImageUrl.value = product.value.images[0].image_url;
     }
   } catch (err) {
+    if (currentRequest !== requestId) return;
     error.value = 'Не вдалося знайти інформацію про товар';
     console.error(err);
   } finally {
-    loading.value = false;
+    if (currentRequest === requestId) loading.value = false;
   }
 };
 
@@ -47,9 +53,7 @@ const selectImage = (url) => {
   activeImageUrl.value = url;
 };
 
-onMounted(() => {
-  fetchProduct();
-});
+watch(() => route.params.id, fetchProduct, { immediate: true });
 </script>
 
 <template>
@@ -74,7 +78,7 @@ onMounted(() => {
                              class="main-img" />
                         <div v-else class="no-img">НЕМАЄ ФОТО</div>
 
-                        <div v-if="product.discount_price" class="sale-badge">SALE</div>
+                        <div v-if="product.discount_price != null" class="sale-badge">SALE</div>
                     </div>
 
                     
@@ -102,7 +106,7 @@ onMounted(() => {
                     </div>
 
                     <div class="price-box">
-                        <template v-if="product.discount_price">
+                        <template v-if="product.discount_price != null">
                             <span class="old-price">{{ Number(product.price).toFixed(2) }} ₴</span>
                             <span class="main-price discount">{{ Number(product.discount_price).toFixed(2) }} ₴</span>
                         </template>

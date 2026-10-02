@@ -1,11 +1,19 @@
 import os
-import shutil
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+from uuid import UUID
 import uuid
 from decimal import Decimal
 from typing import List, Optional
 
-from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,9 +31,12 @@ from app.auth import (
     authenticate_admin,
     create_access_token,
     get_current_admin,
+    validate_auth_config,
 )
-from app.database import get_db
-from app.models import Category, Customer, Order, OrderItem, Platform, Product, ProductImage
+from app.database import get_db, engine
+from app.orders import checkout, change_status, display_status
+from app.uploads import validate_image
+from app.models import Category, Order, OrderItem, Platform, Product, ProductImage
 from app.schemas import (
     AdminOrderResponse,
     CategoryCreate,
@@ -35,48 +46,49 @@ from app.schemas import (
     PlatformCreate,
     PlatformResponse,
     ProductResponse,
+    ProductCreate,
     ProductUpdate,
 )
 
-# Завантажуємо змінні середовища
-load_dotenv()
+logger = logging.getLogger(__name__)
 
-app = FastAPI(title="PhoenixClub Shop API")
 
-# ---------------------------------------------------------------------------
-# Rate Limiting
-# ---------------------------------------------------------------------------
-limiter = Limiter(key_func=get_remote_address)
+@asynccontextmanager
+async def lifespan(app):
+    await run_in_threadpool(validate_auth_config)
+    try:
+        yield
+    finally:
+        await engine.dispose()
+
+
+app = FastAPI(title="PhoenixClub Shop API", lifespan=lifespan)
+
+limiter = Limiter(key_func=get_remote_address, storage_uri=os.getenv("RATE_LIMIT_STORAGE_URI", "memory://"))
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# ---------------------------------------------------------------------------
-# CORS Middleware — configured via environment variable
-# ---------------------------------------------------------------------------
 ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in ALLOWED_ORIGINS],
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_origins=[origin.strip() for origin in ALLOWED_ORIGINS if origin.strip() and origin.strip() != "*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    expose_headers=["X-Total-Count"],
 )
 
-# ---------------------------------------------------------------------------
-# Global Exception Handler
-# ---------------------------------------------------------------------------
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
+    logger.error("Unhandled error on %s", request.url.path, exc_info=exc)
     return JSONResponse(
         status_code=500,
         content={"detail": "Внутрішня помилка сервера"},
     )
 
 
-# ---------------------------------------------------------------------------
-# Директорія для статичних файлів та завантажених зображень
-# ---------------------------------------------------------------------------
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 UPLOAD_DIR = os.path.join(STATIC_DIR, "uploads")
@@ -84,53 +96,28 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-# ---------------------------------------------------------------------------
-# File upload config
-# ---------------------------------------------------------------------------
-MAX_UPLOAD_SIZE = int(os.getenv("MAX_UPLOAD_SIZE_MB", "5")) * 1024 * 1024  # bytes
-ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
-ALLOWED_MIME_TYPES = {
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-}
+
+MAX_UPLOAD_SIZE = int(os.getenv("MAX_UPLOAD_SIZE_MB", "5")) * 1024 * 1024
 
 
-def validate_upload(file: UploadFile) -> None:
-    """Validate uploaded file type and size."""
-    if file.filename:
-        ext = os.path.splitext(file.filename)[1].lower()
-        if ext not in ALLOWED_EXTENSIONS:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Недопустимий формат файлу: {ext}. "
-                       f"Дозволено: {', '.join(ALLOWED_EXTENSIONS)}",
-            )
-    if file.content_type and file.content_type not in ALLOWED_MIME_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Недопустимий тип файлу: {file.content_type}",
-        )
+@app.exception_handler(IntegrityError)
+async def integrity_error(request: Request, exc: IntegrityError):
+    logger.warning("Database constraint rejected request to %s", request.url.path)
+    return JSONResponse(status_code=409, content={"detail": "Дані конфліктують з наявними записами або порушують обмеження"})
 
 
-async def validate_upload_size(file: UploadFile) -> None:
-    """Check file size without reading entire file into memory."""
-    size = 0
-    chunk_size = 1024 * 1024  # 1 MB
-    while chunk := await file.read(chunk_size):
-        size += len(chunk)
-        if size > MAX_UPLOAD_SIZE:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Файл занадто великий. Максимальний розмір: {MAX_UPLOAD_SIZE // (1024 * 1024)} МБ",
-            )
-    await file.seek(0)
+@app.get("/api/health")
+async def health(db: AsyncSession = Depends(get_db)):
+    try:
+        await db.execute(text("SELECT id FROM orders LIMIT 0"))
+        version = await db.scalar(text("SELECT version_num FROM alembic_version"))
+        if version != '0003':
+            raise RuntimeError('Pending migrations')
+    except Exception:
+        raise HTTPException(503, 'Database is not ready')
+    return {"status": "ok"}
 
 
-# ---------------------------------------------------------------------------
-# Helper: Build ProductResponse from ORM object
-# ---------------------------------------------------------------------------
 def build_product_response(p: Product) -> ProductResponse:
     main_img = next((img.image_url for img in p.images if img.is_main), None)
     if not main_img and p.images:
@@ -156,13 +143,10 @@ def build_product_response(p: Product) -> ProductResponse:
     )
 
 
-# ---------------------------------------------------------------------------
-# Authentication
-# ---------------------------------------------------------------------------
 @app.post("/api/auth/login", response_model=Token)
 @limiter.limit("5/minute")
 async def login(request: Request, body: LoginRequest):
-    if not authenticate_admin(body.username, body.password):
+    if not await run_in_threadpool(authenticate_admin, body.username, body.password):
         raise HTTPException(
             status_code=401,
             detail="Невірне ім'я користувача або пароль",
@@ -171,9 +155,6 @@ async def login(request: Request, body: LoginRequest):
     return Token(access_token=access_token)
 
 
-# ---------------------------------------------------------------------------
-# Категорії (Categories)
-# ---------------------------------------------------------------------------
 @app.get("/api/categories", response_model=List[CategoryResponse])
 async def get_categories(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Category))
@@ -193,9 +174,6 @@ async def create_category(
     return new_category
 
 
-# ---------------------------------------------------------------------------
-# Платформи (Platforms)
-# ---------------------------------------------------------------------------
 @app.get("/api/platforms", response_model=List[PlatformResponse])
 async def get_platforms(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Platform))
@@ -215,19 +193,15 @@ async def create_platform(
     return new_platform
 
 
-# ---------------------------------------------------------------------------
-# Товари: Каталог товарів (з пагінацією)
-# ---------------------------------------------------------------------------
 @app.get("/api/products", response_model=List[ProductResponse])
 async def get_products(
+    response: Response,
     category_id: Optional[int] = None,
-    q: Optional[str] = None,
-    page: int = 1,
-    page_size: int = 20,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    page: Annotated[int, Query(ge=1, le=1000000)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     db: AsyncSession = Depends(get_db),
 ):
-    page = max(1, page)
-    page_size = min(max(1, page_size), 100)
     offset = (page - 1) * page_size
 
     query = select(Product).options(selectinload(Product.images))
@@ -243,16 +217,14 @@ async def get_products(
             )
         )
 
-    query = query.order_by(Product.created_at.desc()).offset(offset).limit(page_size)
+    response.headers["X-Total-Count"] = str(await db.scalar(select(sa_func.count()).select_from(query.subquery())))
+    query = query.order_by(Product.created_at.desc(), Product.id.desc()).offset(offset).limit(page_size)
     result = await db.execute(query)
     products = result.scalars().all()
 
     return [build_product_response(p) for p in products]
 
 
-# ---------------------------------------------------------------------------
-# Товари: Отримання одного товару за ID
-# ---------------------------------------------------------------------------
 @app.get("/api/products/{product_id}", response_model=ProductResponse)
 async def get_product_by_id(product_id: int, db: AsyncSession = Depends(get_db)):
     query = (
@@ -269,9 +241,6 @@ async def get_product_by_id(product_id: int, db: AsyncSession = Depends(get_db))
     return build_product_response(p)
 
 
-# ---------------------------------------------------------------------------
-# Адмін-панель: Додавання товару з мульти-завантаженням фотографій
-# ---------------------------------------------------------------------------
 @app.post("/api/admin/products")
 async def create_product_with_images(
     name: str = Form(...),
@@ -288,50 +257,42 @@ async def create_product_with_images(
     db: AsyncSession = Depends(get_db),
     _: str = Depends(get_current_admin),
 ):
-    # Validate all uploads first
-    for img_file in images:
-        if img_file.filename:
-            validate_upload(img_file)
-            await validate_upload_size(img_file)
-
-    product = Product(
-        name=name,
-        description=description,
-        specifications=specifications,
-        price=price,
-        discount_price=discount_price,
-        stock=stock,
-        is_used=is_used,
-        category_id=category_id,
-        platform_id=platform_id,
-    )
-    db.add(product)
-    await db.flush()
-
-    for idx, img_file in enumerate(images):
-        if img_file.filename:
-            ext = os.path.splitext(img_file.filename)[1].lower()
-            unique_filename = f"{uuid.uuid4()}{ext}"
-            file_path = os.path.join(UPLOAD_DIR, unique_filename)
-
-            with open(file_path, "wb") as buffer:
-                shutil.copyfileobj(img_file.file, buffer)
-
-            img_record = ProductImage(
-                product_id=product.id,
-                image_url=f"/static/uploads/{unique_filename}",
-                is_main=(idx == main_image_index),
-            )
-            db.add(img_record)
-
-    await db.commit()
-    await db.refresh(product)
-    return {"status": "success", "product_id": product.id}
+    try:
+        data = ProductCreate(name=name, description=description, specifications=specifications,
+                             price=price, discount_price=discount_price, stock=stock, is_used=is_used,
+                             category_id=category_id, platform_id=platform_id)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors())
+    images = [image for image in images if image.filename]
+    if len(images) > 5 or (images and not 0 <= main_image_index < len(images)):
+        raise HTTPException(422, 'Максимум 5 зображень; оберіть коректне головне фото')
+    prepared = []
+    for image in images:
+        content = await image.read(MAX_UPLOAD_SIZE + 1)
+        if len(content) > MAX_UPLOAD_SIZE:
+            raise HTTPException(413, 'Зображення перевищує допустимий розмір')
+        extension = await run_in_threadpool(validate_image, content, image.filename)
+        prepared.append((content, extension))
+    paths = []
+    try:
+        async with db.begin():
+            product = Product(**data.model_dump())
+            db.add(product)
+            await db.flush()
+            for idx, (content, extension) in enumerate(prepared):
+                filename = f'{uuid.uuid4()}{extension}'
+                path = Path(UPLOAD_DIR) / filename
+                paths.append(path)
+                await run_in_threadpool(path.write_bytes, content)
+                db.add(ProductImage(product_id=product.id, image_url=f'/static/uploads/{filename}',
+                                    is_main=idx == main_image_index))
+        return {'status': 'success', 'product_id': product.id}
+    except Exception:
+        for path in paths:
+            await run_in_threadpool(path.unlink, missing_ok=True)
+        raise
 
 
-# ---------------------------------------------------------------------------
-# Адмін-панель: Редагування товару
-# ---------------------------------------------------------------------------
 @app.put("/api/admin/products/{product_id}")
 async def update_product(
     product_id: int,
@@ -339,12 +300,17 @@ async def update_product(
     db: AsyncSession = Depends(get_db),
     _: str = Depends(get_current_admin),
 ):
-    result = await db.execute(select(Product).where(Product.id == product_id))
+    result = await db.execute(select(Product).where(Product.id == product_id).with_for_update())
     product = result.scalar_one_or_none()
     if not product:
         raise HTTPException(status_code=404, detail="Товар не знайдено")
 
     update_data = payload.model_dump(exclude_unset=True)
+    try:
+        ProductCreate(**{field: update_data.get(field, getattr(product, field))
+                         for field in ProductCreate.model_fields})
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors())
     for field, value in update_data.items():
         setattr(product, field, value)
 
@@ -353,90 +319,46 @@ async def update_product(
     return {"status": "success", "product_id": product.id}
 
 
-# ---------------------------------------------------------------------------
-# Адмін-панель: Видалення товару
-# ---------------------------------------------------------------------------
 @app.delete("/api/admin/products/{product_id}")
 async def delete_product(
     product_id: int,
     db: AsyncSession = Depends(get_db),
     _: str = Depends(get_current_admin),
 ):
-    result = await db.execute(select(Product).where(Product.id == product_id))
+    result = await db.execute(select(Product).where(Product.id == product_id).with_for_update())
     product = result.scalar_one_or_none()
     if not product:
         raise HTTPException(status_code=404, detail="Товар не знайдено")
 
+    if await db.scalar(select(OrderItem.id).where(OrderItem.product_id == product_id).limit(1)):
+        raise HTTPException(409, 'Товар має замовлення. Змініть наявність замість видалення.')
+    image_paths = [Path(UPLOAD_DIR) / Path(image.image_url).name for image in product.images]
     await db.delete(product)
     await db.commit()
+    for path in image_paths:
+        try:
+            await run_in_threadpool(path.unlink, missing_ok=True)
+        except OSError:
+            logger.exception('Could not remove unused image %s', path.name)
     return {"status": "success", "message": "Товар видалено"}
 
 
-# ---------------------------------------------------------------------------
-# Замовлення: Оформлення замовлення (Публічний ендпоінт)
-# ---------------------------------------------------------------------------
 @app.post("/api/orders")
-async def create_order(payload: CheckoutRequest, db: AsyncSession = Depends(get_db)):
-    if not payload.items:
-        raise HTTPException(status_code=400, detail="Кошик порожній")
-
-    # Перевірка або створення клієнта за номером телефону
-    res = await db.execute(select(Customer).where(Customer.phone == payload.phone.strip()))
-    customer = res.scalar_one_or_none()
-    if not customer:
-        customer = Customer(
-            first_name=payload.first_name.strip(),
-            last_name=payload.last_name.strip(),
-            phone=payload.phone.strip(),
-            email=payload.email.strip() if payload.email else None,
-        )
-        db.add(customer)
-        await db.flush()
-
-    total_amount = Decimal("0.00")
-    order_items_to_create = []
-
-    for item in payload.items:
-        res = await db.execute(select(Product).where(Product.id == item.product_id))
-        product = res.scalar_one_or_none()
-        if not product:
-            raise HTTPException(
-                status_code=400, detail=f"Товар з ID {item.product_id} не знайдено в каталозі"
-            )
-
-        item_price = product.discount_price if product.discount_price else product.price
-        total_amount += item_price * item.quantity
-        order_items_to_create.append(
-            OrderItem(
-                product_id=product.id,
-                quantity=item.quantity,
-                price_at_purchase=item_price,
-            )
-        )
-
-    order = Order(
-        customer_id=customer.id,
-        status="новий",
-        total_amount=total_amount,
-        items=order_items_to_create,
-    )
-    db.add(order)
-    await db.commit()
-    await db.refresh(order)
-
-    return {
-        "status": "success",
-        "order_id": order.id,
-        "total_amount": float(total_amount),
-        "message": "Замовлення успішно створено",
-    }
+@limiter.limit(os.getenv('CHECKOUT_RATE_LIMIT', '10/minute'))
+async def create_order(
+    request: Request,
+    payload: CheckoutRequest,
+    idempotency_key: Annotated[UUID, Header(alias="Idempotency-Key")],
+    db: AsyncSession = Depends(get_db),
+):
+    return await checkout(db, payload, str(idempotency_key))
 
 
-# ---------------------------------------------------------------------------
-# Адмін-панель: Список усіх замовлень
-# ---------------------------------------------------------------------------
 @app.get("/api/admin/orders", response_model=List[AdminOrderResponse])
 async def get_admin_orders(
+    response: Response,
+    page: Annotated[int, Query(ge=1, le=1000000)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     db: AsyncSession = Depends(get_db),
     _: str = Depends(get_current_admin),
 ):
@@ -446,8 +368,10 @@ async def get_admin_orders(
             selectinload(Order.customer),
             selectinload(Order.items).selectinload(OrderItem.product),
         )
-        .order_by(Order.created_at.desc())
+        .order_by(Order.created_at.desc(), Order.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
     )
+    response.headers["X-Total-Count"] = str(await db.scalar(select(sa_func.count(Order.id))))
     res = await db.execute(query)
     orders = res.scalars().all()
 
@@ -458,7 +382,7 @@ async def get_admin_orders(
             if o.customer
             else "Невідомий клієнт"
         )
-        c_phone = o.customer.phone if o.customer else ""
+        c_phone = (o.customer.phone or "") if o.customer else ""
         c_email = o.customer.email if o.customer else None
         items_data = [
             {
@@ -476,7 +400,7 @@ async def get_admin_orders(
                 customer_name=c_name,
                 customer_phone=c_phone,
                 customer_email=c_email,
-                status=o.status,
+                status=display_status(o.status),
                 total_amount=o.total_amount,
                 created_at=o.created_at,
                 updated_at=o.updated_at,
@@ -486,9 +410,6 @@ async def get_admin_orders(
     return response
 
 
-# ---------------------------------------------------------------------------
-# Адмін-панель: Оновлення статусу замовлення
-# ---------------------------------------------------------------------------
 @app.put("/api/admin/orders/{order_id}/status")
 async def update_order_status(
     order_id: int,
@@ -496,10 +417,4 @@ async def update_order_status(
     db: AsyncSession = Depends(get_db),
     _: str = Depends(get_current_admin),
 ):
-    res = await db.execute(select(Order).where(Order.id == order_id))
-    order = res.scalar_one_or_none()
-    if not order:
-        raise HTTPException(status_code=404, detail="Замовлення не знайдено")
-    order.status = payload.status
-    await db.commit()
-    return {"status": "success", "order_id": order.id, "new_status": order.status}
+    return await change_status(db, order_id, payload.status)

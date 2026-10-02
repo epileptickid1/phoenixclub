@@ -5,7 +5,13 @@ const STORAGE_KEY = 'phoenixclub_cart';
 function loadCart() {
   try {
     const data = localStorage.getItem(STORAGE_KEY);
-    return data ? JSON.parse(data) : [];
+    const parsed = data ? JSON.parse(data) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item && Number.isInteger(item.id) && item.id > 0
+      && Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 100
+      && Number.isInteger(item.stock) && item.stock >= 0
+      && Number.isFinite(Number(item.price)) && Number(item.price) >= 0
+      && (item.discount_price == null || (Number.isFinite(Number(item.discount_price)) && Number(item.discount_price) >= 0)));
   } catch {
     return [];
   }
@@ -27,15 +33,19 @@ export const cartCount = computed(() => {
 
 export const cartTotal = computed(() => {
   return cartItems.value.reduce((sum, item) => {
-    const price = item.discount_price ? Number(item.discount_price) : Number(item.price);
+    const price = Number(item.discount_price ?? item.price);
     return sum + price * item.quantity;
   }, 0);
 });
 
 export function addToCart(product, quantity = 1) {
+  if (!Number.isInteger(quantity) || quantity <= 0 || product.stock <= 0) return;
   const existing = cartItems.value.find((i) => i.id === product.id);
   if (existing) {
-    existing.quantity = Math.min(existing.quantity + quantity, product.stock || 99);
+    existing.stock = product.stock;
+    existing.price = product.price;
+    existing.discount_price = product.discount_price;
+    existing.quantity = Math.min(existing.quantity + quantity, product.stock, 100);
   } else {
     cartItems.value.push({
       id: product.id,
@@ -44,7 +54,7 @@ export function addToCart(product, quantity = 1) {
       discount_price: product.discount_price,
       main_image_url: product.main_image_url,
       stock: product.stock,
-      quantity: Math.min(quantity, product.stock || 1),
+      quantity: Math.min(quantity, product.stock, 100),
     });
   }
   saveCart(cartItems.value);
@@ -63,7 +73,8 @@ export function updateQuantity(productId, delta) {
   if (newQty <= 0) {
     removeFromCart(productId);
   } else {
-    item.quantity = Math.min(newQty, item.stock || 99);
+    if (item.stock <= 0) { removeFromCart(productId); return; }
+    item.quantity = Math.min(newQty, item.stock, 100);
     saveCart(cartItems.value);
   }
 }
@@ -71,4 +82,14 @@ export function updateQuantity(productId, delta) {
 export function clearCart() {
   cartItems.value = [];
   saveCart(cartItems.value);
+}
+
+export function refreshCartProduct(product) {
+  const item = cartItems.value.find((entry) => entry.id === product.id);
+  if (!item) return false;
+  const changed = Number(item.discount_price ?? item.price) !== Number(product.discount_price ?? product.price)
+    || item.quantity > product.stock;
+  Object.assign(item, { price: product.price, discount_price: product.discount_price, stock: product.stock });
+  saveCart(cartItems.value);
+  return changed;
 }

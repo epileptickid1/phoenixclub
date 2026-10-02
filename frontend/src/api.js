@@ -17,6 +17,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
     (response) => response,
     (error) => {
+        if (Array.isArray(error.response?.data?.detail)) {
+            error.response.data.detail = error.response.data.detail.map((item) => item.msg).join('; ');
+        }
         if (error.response?.status === 401) {
             localStorage.removeItem('auth_token');
             // Only redirect if on admin page

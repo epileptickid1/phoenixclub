@@ -1,7 +1,7 @@
 """Database initialization and seeding script for PhoenixClub."""
 import asyncio
 from sqlalchemy import select
-from app.database import engine, init_db, AsyncSessionLocal
+from app.database import engine, AsyncSessionLocal
 from app.models import Category, Platform
 
 
@@ -22,9 +22,7 @@ DEFAULT_PLATFORMS = [
 
 
 async def seed():
-    print("-> Створення таблиць бази даних...")
-    await init_db()
-    print(" Таблиці перевірено/створено успішно.")
+    print("-> Наповнення мігрованої бази даних...")
 
     async with AsyncSessionLocal() as session:
         # Seed Categories
@@ -48,4 +46,9 @@ async def seed():
 
 
 if __name__ == "__main__":
-    asyncio.run(seed())
+    async def main():
+        try:
+            await seed()
+        finally:
+            await engine.dispose()
+    asyncio.run(main())

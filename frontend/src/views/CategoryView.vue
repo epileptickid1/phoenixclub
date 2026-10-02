@@ -2,6 +2,7 @@
 import { ref, watch, onMounted, computed } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../api';
+import Pagination from '../components/Pagination.vue';
 import { addToCart } from '../cart';
 
 const route = useRoute();
@@ -16,6 +17,10 @@ const categories = ref([]);
 const products = ref([]);
 const loading = ref(true);
 const addedIds = ref(new Set());
+const page = ref(1);
+const total = ref(0);
+const error = ref('');
+let requestId = 0;
 
 // Fetch categories from API and match by slug-like name
 const fetchCategories = async () => {
@@ -49,20 +54,25 @@ const pageTitle = computed(() => {
 });
 
 const fetchCategoryProducts = async () => {
+  const currentRequest = ++requestId;
+  error.value = '';
   try {
     loading.value = true;
     const cat = currentCategory.value;
     const params = new URLSearchParams();
-    if (cat?.id) params.append('category_id', cat.id);
+    if (cat?.id && !route.query.q) params.append('category_id', cat.id);
+    params.append('page', page.value);
     if (route.query.q) params.append('q', route.query.q);
     const qs = params.toString();
     const url = qs ? `/products?${qs}` : '/products';
     const res = await api.get(url);
+    if (currentRequest !== requestId) return;
     products.value = res.data;
+    total.value = Number(res.headers['x-total-count']);
   } catch (err) {
-    // Products will remain empty
+    if (currentRequest === requestId) error.value = 'Не вдалося завантажити товари';
   } finally {
-    loading.value = false;
+    if (currentRequest === requestId) loading.value = false;
   }
 };
 
@@ -74,7 +84,10 @@ const handleAddToCart = (product) => {
   }, 1500);
 };
 
+const changePage = (value) => { page.value = value; fetchCategoryProducts(); };
+
 watch(() => [props.slug, route.query.q], async () => {
+  page.value = 1;
   await fetchCategories();
   fetchCategoryProducts();
 });
@@ -97,6 +110,7 @@ onMounted(async () => {
     </div>
 
     <div v-if="loading" class="state-message">ЗАВАНТАЖЕННЯ ДАНИХ...</div>
+    <div v-else-if="error" role="alert" class="state-message">{{ error }}</div>
     <div v-else-if="products.length === 0" class="state-message">
       У ЦІЙ КАТЕГОРІЇ НАРАЗІ НЕМАЄ ТОВАРІВ.
     </div>
@@ -114,7 +128,7 @@ onMounted(async () => {
           <div v-else class="no-image">НЕМАЄ ФОТО</div>
           
           <!-- Збільшений бейдж SALE -->
-          <div v-if="product.discount_price" class="sale-badge">SALE</div>
+          <div v-if="product.discount_price != null" class="sale-badge">SALE</div>
         </router-link>
 
         <!-- Стан товару -->
@@ -137,7 +151,7 @@ onMounted(async () => {
           </div>
           <div class="price-row">
             <div class="price-box">
-              <template v-if="product.discount_price">
+              <template v-if="product.discount_price != null">
                 <span class="old-price">{{ Number(product.price).toFixed(2) }} ₴</span>
                 <span class="price discount">{{ Number(product.discount_price).toFixed(2) }} ₴</span>
               </template>
@@ -156,6 +170,7 @@ onMounted(async () => {
         </div>
       </div>
     </div>
+    <Pagination :page="page" :total="total" :busy="loading" @change="changePage" />
   </div>
 </template>
 

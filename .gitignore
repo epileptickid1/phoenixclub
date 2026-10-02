@@ -25,7 +25,10 @@ backend/app/static/uploads/*
 # Файли змінних середовища з паролями
 .env
 .env.local
+.env.test
 backend/.env
+.pytest_cache/
+backups/
 
 # Файли IDE та операційної системи
 .vs/

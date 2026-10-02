@@ -1,49 +1,35 @@
 import os
-import urllib.parse
-from dotenv import load_dotenv
-from sqlalchemy import event
+
+from sqlalchemy import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-load_dotenv()
+from app import config  # Load root/backend dotenv files independently of the working directory.
 
-SERVER = os.getenv("SERVER", "(localdb)\\mssqllocaldb")
-DATABASE = os.getenv("DATABASE", "phoenixclub")
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-if not DATABASE_URL:
-    odbc_str = (
-        "DRIVER={ODBC Driver 18 for SQL Server};"
-        f"SERVER={SERVER};"
-        f"DATABASE={DATABASE};"
-        "Trusted_Connection=yes;"
-        "TrustServerCertificate=yes;"
+def database_url():
+    explicit = os.getenv("DATABASE_URL")
+    if explicit:
+        if not explicit.startswith("postgresql+asyncpg://"):
+            raise RuntimeError("DATABASE_URL must use postgresql+asyncpg://")
+        return explicit
+    password = os.getenv("POSTGRES_PASSWORD")
+    if not password:
+        raise RuntimeError("Run python backend/setup_env.py to configure PostgreSQL and authentication.")
+    return URL.create(
+        "postgresql+asyncpg", username=os.getenv("POSTGRES_USER", "phoenixclub"),
+        password=password, host=os.getenv("POSTGRES_HOST", "127.0.0.1"),
+        port=int(os.getenv("POSTGRES_PORT", "5432")), database=os.getenv("POSTGRES_DB", "phoenixclub"),
     )
-    params = urllib.parse.quote_plus(odbc_str)
-    DATABASE_URL = f"mssql+aioodbc:///?odbc_connect={params}"
 
-engine = create_async_engine(DATABASE_URL, echo=False)
 
-# Configure encoding only for ODBC connections
-if "odbc" in DATABASE_URL.lower():
-    @event.listens_for(engine.sync_engine, "connect")
-    def receive_connect(dbapi_connection, connection_record):
-        raw_conn = getattr(dbapi_connection, "_connection", dbapi_connection)
-        if hasattr(raw_conn, "connection"):
-            raw_conn = raw_conn.connection
-
-        if hasattr(raw_conn, "setdecoding"):
-            raw_conn.setdecoding(1, encoding='utf-8')   
-            raw_conn.setdecoding(-8, encoding='utf-8')  
-            raw_conn.setencoding(encoding='utf-8')
-
+engine = create_async_engine(database_url(), pool_pre_ping=True, echo=False)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
 
 async def get_db():
     async with AsyncSessionLocal() as session:
-        yield session
-
-
-async def init_db():
-    from app.models import Base
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
