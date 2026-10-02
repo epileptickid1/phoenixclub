@@ -1,24 +1,76 @@
+name: phoenixclub
 services:
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: phoenixclub_backend
+  postgres:
+    image: postgres:17-bookworm
     restart: unless-stopped
-    env_file:
-      - ./backend/.env
-    ports:
-      - "8000:8000"
+    environment:
+      POSTGRES_DB: phoenixclub
+      POSTGRES_USER: phoenixclub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run backend/setup_env.py first}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run backend/setup_env.py first}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
     volumes:
-      - ./backend/app/static/uploads:/app/app/static/uploads
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/postgresql/init-app-user.sh:/docker-entrypoint-initdb.d/010-app-user.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U phoenixclub -d phoenixclub"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
+
+  migrate:
+    build: ./backend
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run backend/setup_env.py first}
+    command: [sh, -c, "alembic upgrade head && python seed.py && python grant_runtime.py"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: phoenixclub_app
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:?Run backend/setup_env.py first}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Run backend/setup_env.py first}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?Run backend/setup_env.py first}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
+      CHECKOUT_RATE_LIMIT: ${CHECKOUT_RATE_LIMIT:-10/minute}
+    volumes:
+      - uploads:/app/app/static/uploads
+    # API has no published port; Nginx replaces incoming forwarded-IP headers.
+    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, '8000', --proxy-headers, --forwarded-allow-ips, '*']
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks: [internal, api]
 
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    container_name: phoenixclub_frontend
+    build: ./frontend
     restart: unless-stopped
     ports:
-      - "80:80"
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    networks: [api]
+
+volumes:
+  postgres_data:
+  uploads:
+
+networks:
+  internal:
+    internal: true
+  api:

@@ -1,14 +1,21 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import List, Optional
-from pydantic import BaseModel, ConfigDict
+from typing import Annotated, List, Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+ProductName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+Money = Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=2)]
+PositiveId = Annotated[int, Field(gt=0)]
+Stock = Annotated[int, Field(ge=0, le=1000000)]
+OrderStatus = Literal['новий', 'підтверджено', 'відправлено', 'виконано', 'скасовано']
 
 
 # ---------------------------------------------------------------------------
 # Категорії
 # ---------------------------------------------------------------------------
 class CategoryBase(BaseModel):
-    name: str
+    name: Name
 
 
 class CategoryCreate(CategoryBase):
@@ -25,7 +32,7 @@ class CategoryResponse(CategoryBase):
 # Платформи
 # ---------------------------------------------------------------------------
 class PlatformBase(BaseModel):
-    name: str
+    name: Name
 
 
 class PlatformCreate(PlatformBase):
@@ -65,19 +72,39 @@ class ProductBase(BaseModel):
 
 
 class ProductCreate(ProductBase):
-    pass
+    name: ProductName
+    price: Money
+    discount_price: Optional[Money] = None
+    stock: Stock = 1
+    category_id: PositiveId
+    platform_id: Optional[PositiveId] = None
+    description: Optional[str] = Field(default=None, max_length=50000)
+    specifications: Optional[str] = Field(default=None, max_length=50000)
+
+    @model_validator(mode='after')
+    def validate_discount(self):
+        if self.discount_price is not None and self.discount_price > self.price:
+            raise ValueError('Discount price must not exceed the regular price')
+        return self
 
 
 class ProductUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    specifications: Optional[str] = None
-    price: Optional[Decimal] = None
-    discount_price: Optional[Decimal] = None
-    stock: Optional[int] = None
+    name: Optional[ProductName] = None
+    description: Optional[str] = Field(default=None, max_length=50000)
+    specifications: Optional[str] = Field(default=None, max_length=50000)
+    price: Optional[Money] = None
+    discount_price: Optional[Money] = None
+    stock: Optional[Stock] = None
     is_used: Optional[bool] = None
-    category_id: Optional[int] = None
-    platform_id: Optional[int] = None
+    category_id: Optional[PositiveId] = None
+    platform_id: Optional[PositiveId] = None
+
+    @model_validator(mode='after')
+    def reject_required_nulls(self):
+        for name in ('name', 'price', 'stock', 'is_used', 'category_id'):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f'{name} cannot be null')
+        return self
 
 
 class ProductResponse(ProductBase):
@@ -148,20 +175,40 @@ class OrderResponse(OrderBase):
 
 
 class CheckoutItem(BaseModel):
-    product_id: int
-    quantity: int = 1
+    product_id: PositiveId
+    quantity: int = Field(default=1, ge=1, le=100)
 
 
 class CheckoutRequest(BaseModel):
-    first_name: str
-    last_name: str
-    phone: str
-    email: Optional[str] = None
-    items: List[CheckoutItem]
+    first_name: Name
+    last_name: Name
+    phone: str = Field(min_length=7, max_length=30)
+    email: Optional[str] = Field(default=None, max_length=255)
+    items: List[CheckoutItem] = Field(min_length=1, max_length=100)
+
+    @field_validator('phone')
+    @classmethod
+    def normalize_phone(cls, value):
+        import re
+        value = re.sub(r'[\s().-]', '', value)
+        if not re.fullmatch(r'\+?[0-9]{7,15}', value):
+            raise ValueError('Enter a valid phone number with 7 to 15 digits')
+        return value
+
+    @field_validator('email')
+    @classmethod
+    def validate_email(cls, value):
+        import re
+        if not value or not value.strip():
+            return None
+        value = value.strip()
+        if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
+            raise ValueError('Enter a valid email address')
+        return value
 
 
 class OrderStatusUpdate(BaseModel):
-    status: str
+    status: OrderStatus
 
 
 class AdminOrderResponse(BaseModel):

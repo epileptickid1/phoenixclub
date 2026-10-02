@@ -1,11 +1,9 @@
 from decimal import Decimal
 from datetime import datetime
 from typing import List, Optional
-from sqlalchemy import Integer, ForeignKey, Numeric, Boolean, DateTime, Unicode, UnicodeText, func
-from sqlalchemy.orm import Mapped, mapped_column, relationship
-#from app.database import Base
-
 from sqlalchemy import (
+    CheckConstraint,
+    Index,
     Boolean,
     DateTime,
     ForeignKey,
@@ -13,6 +11,8 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    Unicode,
+    UnicodeText,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -42,18 +42,23 @@ class Platform(Base):
 
 class Product(Base):
     __tablename__ = "products"
+    __table_args__ = (
+        CheckConstraint('price >= 0 AND (discount_price IS NULL OR (discount_price >= 0 AND discount_price <= price))', name='ck_products_prices'),
+        CheckConstraint('stock >= 0', name='ck_products_stock'),
+        Index('ix_products_category_created', 'category_id', 'created_at', 'id'),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"), nullable=False)
-    platform_id: Mapped[Optional[int]] = mapped_column(ForeignKey("platforms.id"), nullable=True)
+    platform_id: Mapped[Optional[int]] = mapped_column(ForeignKey("platforms.id", ondelete="SET NULL"), nullable=True)
     name: Mapped[str] = mapped_column(Unicode(255), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(UnicodeText, nullable=True)
     specifications: Mapped[Optional[str]] = mapped_column(UnicodeText, nullable=True)
     
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     discount_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
-    stock: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    is_used: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    stock: Mapped[int] = mapped_column(Integer, default=1, server_default='0', nullable=False)
+    is_used: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false', nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     category: Mapped["Category"] = relationship(back_populates="products")
@@ -66,11 +71,13 @@ class Product(Base):
 
 class ProductImage(Base):
     __tablename__ = "product_images"
+    __table_args__ = (Index('ix_product_images_product_id', 'product_id'),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
     image_url: Mapped[str] = mapped_column(String(500), nullable=False)
-    is_main: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_main: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false', nullable=False)
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     product: Mapped["Product"] = relationship(back_populates="images")
 
@@ -81,7 +88,7 @@ class Customer(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     first_name: Mapped[str] = mapped_column(String(100), nullable=False)
     last_name: Mapped[str] = mapped_column(String(100), nullable=False)
-    phone: Mapped[str] = mapped_column(String(20), nullable=False)
+    phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
     orders: Mapped[List["Order"]] = relationship(back_populates="customer")
@@ -90,13 +97,21 @@ class Customer(Base):
 
 class Order(Base):
     __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint('total_amount >= 0', name='ck_orders_total'),
+        CheckConstraint("status IN ('pending','paid','shipped','completed','cancelled','новий','підтверджено','відправлено','виконано','скасовано')", name='ck_orders_status'),
+        Index('ix_orders_created', 'created_at', 'id'),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), nullable=False)
-    status: Mapped[str] = mapped_column(String(50), default="pending", nullable=False)
-    total_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="pending", server_default='pending', nullable=False)
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), server_default='0.00', nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), onupdate=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    checkout_key: Mapped[Optional[str]] = mapped_column(String(36), unique=True)
+    request_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    inventory_reserved: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false', nullable=False)
 
     customer: Mapped["Customer"] = relationship(back_populates="orders")
     items: Mapped[List["OrderItem"]] = relationship(back_populates="order", cascade="all, delete-orphan")
@@ -104,6 +119,11 @@ class Order(Base):
 
 class OrderItem(Base):
     __tablename__ = "order_items"
+    __table_args__ = (
+        CheckConstraint('quantity > 0 AND price_at_purchase >= 0', name='ck_order_items_values'),
+        Index('ix_order_items_product_id', 'product_id'),
+        Index('ix_order_items_order_id', 'order_id'),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
@@ -117,14 +137,19 @@ class OrderItem(Base):
 
 class RepairRequest(Base):
     __tablename__ = "repair_requests"
+    __table_args__ = (
+        CheckConstraint('estimated_cost >= 0', name='ck_repairs_cost'),
+        CheckConstraint("status IN ('received','diagnosing','awaiting_parts','repairing','ready','returned')", name='ck_repairs_status'),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), nullable=False)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id", ondelete="CASCADE"), nullable=False)
     device_name: Mapped[str] = mapped_column(String(255), nullable=False)
     issue_description: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(String(50), default="received", nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="received", server_default='received', nullable=False)
     estimated_cost: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     customer: Mapped["Customer"] = relationship(back_populates="repair_requests")
     notes: Mapped[List["RepairNote"]] = relationship(back_populates="repair_request", cascade="all, delete-orphan")

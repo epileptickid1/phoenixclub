@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import api from '../api';
+import Pagination from '../components/Pagination.vue';
 
 const router = useRouter();
 const currentTab = ref('manage-products'); // За замовчуванням список товарів
@@ -10,6 +11,10 @@ const fileInputRef = ref(null);
 const categories = ref([]);
 const productsList = ref([]);
 const loadingProducts = ref(false);
+const productPage = ref(1);
+const productTotal = ref(0);
+const orderPage = ref(1);
+const orderTotal = ref(0);
 
 // Форма додавання товару
 const form = ref({
@@ -46,8 +51,10 @@ const loadCategories = async () => {
 const loadProducts = async () => {
   try {
     loadingProducts.value = true;
-    const res = await api.get('/products');
+    const res = await api.get('/products', { params: { page: productPage.value } });
     productsList.value = res.data;
+    productTotal.value = Number(res.headers['x-total-count']);
+    if (productPage.value > 1 && !res.data.length) { productPage.value--; return loadProducts(); }
   } catch (err) {
     console.error('Помилка завантаження списку товарів:', err);
   } finally {
@@ -61,8 +68,9 @@ const loadingOrders = ref(false);
 const loadOrders = async () => {
   try {
     loadingOrders.value = true;
-    const res = await api.get('/admin/orders');
+    const res = await api.get('/admin/orders', { params: { page: orderPage.value } });
     ordersList.value = res.data;
+    orderTotal.value = Number(res.headers['x-total-count']);
   } catch (err) {
     errorMessage.value = 'Помилка завантаження замовлень: ' + (err.response?.data?.detail || err.message);
   } finally {
@@ -76,10 +84,18 @@ const changeOrderStatus = async (orderId, newStatus) => {
     const order = ordersList.value.find(o => o.id === orderId);
     if (order) order.status = newStatus;
   } catch (err) {
-    errorMessage.value = 'Не вдалося оновити статус замовлення';
+    errorMessage.value = err.response?.data?.detail || 'Не вдалося оновити статус замовлення';
+    await loadOrders();
   }
 };
 
+const changeProductPage = (value) => { productPage.value = value; loadProducts(); };
+const changeOrderPage = (value) => { orderPage.value = value; loadOrders(); };
+const transitions = {
+  'новий': ['підтверджено', 'скасовано'], pending: ['підтверджено', 'скасовано'],
+  'підтверджено': ['відправлено', 'скасовано'], 'відправлено': ['виконано'],
+  'виконано': [], 'скасовано': [],
+};
 onMounted(() => {
   loadCategories();
   loadProducts();
@@ -134,7 +150,7 @@ const submitProduct = async () => {
     formData.append('description', form.value.description || '');
     formData.append('specifications', form.value.specifications || '');
     formData.append('price', form.value.price);
-    if (form.value.discount_price) {
+    if (form.value.discount_price !== '' && form.value.discount_price != null) {
       formData.append('discount_price', form.value.discount_price);
     }
     formData.append('stock', 1);
@@ -190,7 +206,7 @@ const openEditModal = (product) => {
     name: product.name,
     category_id: product.category_id,
     price: product.price,
-    discount_price: product.discount_price || null,
+    discount_price: product.discount_price ?? null,
     stock: product.stock,
     is_used: product.is_used
   };
@@ -202,7 +218,7 @@ const saveProductEdit = async () => {
       name: editingProduct.value.name,
       category_id: editingProduct.value.category_id,
       price: editingProduct.value.price,
-      discount_price: editingProduct.value.discount_price ? Number(editingProduct.value.discount_price) : null,
+      discount_price: editingProduct.value.discount_price === '' || editingProduct.value.discount_price == null ? null : Number(editingProduct.value.discount_price),
       stock: editingProduct.value.stock,
       is_used: editingProduct.value.is_used
     });
@@ -223,7 +239,7 @@ const deleteProduct = async (id) => {
     loadProducts();
   } catch (err) {
     statusMessage.value = '';
-    errorMessage.value = 'Помилка при видаленні товару';
+    errorMessage.value = err.response?.data?.detail || 'Помилка при видаленні товару';
   }
 };
 </script>
@@ -238,6 +254,7 @@ const deleteProduct = async (id) => {
       <button @click="handleLogout" class="btn-logout">ВИХІД</button>
     </div>
 
+    <p v-if="errorMessage" role="alert" class="error-message">{{ errorMessage }}</p>
     <!-- Вкладки панелі -->
     <div class="admin-tabs">
       <button 
@@ -262,6 +279,7 @@ const deleteProduct = async (id) => {
 
     <!-- ВКЛАДКА 1: Керування товарами -->
     <div v-if="currentTab === 'manage-products'" class="tab-content">
+      <Pagination :page="productPage" :total="productTotal" :busy="loadingProducts" @change="changeProductPage" />
       <div v-if="loadingProducts" class="empty-state">ЗАВАНТАЖЕННЯ СПИСКУ ТОВАРІВ...</div>
       <div v-else-if="productsList.length === 0" class="empty-state">У каталозі поки немає жодного товару.</div>
       
@@ -297,7 +315,7 @@ const deleteProduct = async (id) => {
                 </span>
               </td>
               <td>
-                <div v-if="item.discount_price" class="price-discount-box">
+                <div v-if="item.discount_price != null" class="price-discount-box">
                   <span class="old-price">{{ Number(item.price).toFixed(2) }} ₴</span>
                   <span class="active-discount">{{ Number(item.discount_price).toFixed(2) }} ₴</span>
                 </div>
@@ -414,6 +432,7 @@ const deleteProduct = async (id) => {
 
     <!-- ВКЛАДКА 3: Замовлення -->
     <div v-if="currentTab === 'orders'" class="tab-content">
+      <Pagination :page="orderPage" :total="orderTotal" :busy="loadingOrders" @change="changeOrderPage" />
       <div v-if="loadingOrders" class="empty-state">ЗАВАНТАЖЕННЯ СПИСКУ ЗАМОВЛЕНЬ...</div>
       <div v-else-if="ordersList.length === 0" class="empty-state">Список замовлень наразі порожній.</div>
 
@@ -453,11 +472,11 @@ const deleteProduct = async (id) => {
                   :value="order.status"
                   @change="changeOrderStatus(order.id, $event.target.value)"
                 >
-                  <option value="новий">Новий</option>
-                  <option value="підтверджено">Підтверджено</option>
-                  <option value="відправлено">Відправлено</option>
-                  <option value="виконано">Виконано</option>
-                  <option value="скасовано">Скасовано</option>
+                  <option value="новий" :disabled="order.status !== 'новий' && !(transitions[order.status] || []).includes('новий')">Новий</option>
+                  <option value="підтверджено" :disabled="order.status !== 'підтверджено' && !(transitions[order.status] || []).includes('підтверджено')">Підтверджено</option>
+                  <option value="відправлено" :disabled="order.status !== 'відправлено' && !(transitions[order.status] || []).includes('відправлено')">Відправлено</option>
+                  <option value="виконано" :disabled="order.status !== 'виконано' && !(transitions[order.status] || []).includes('виконано')">Виконано</option>
+                  <option value="скасовано" :disabled="order.status !== 'скасовано' && !(transitions[order.status] || []).includes('скасовано')">Скасовано</option>
                 </select>
               </td>
             </tr>

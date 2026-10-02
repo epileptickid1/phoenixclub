@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import logoImg from './assets/logo.jpg';
 import api from './api';
+import { checkoutKey } from './checkout';
 import {
   cartItems,
   cartCount,
@@ -10,6 +11,7 @@ import {
   updateQuantity,
   removeFromCart,
   clearCart,
+  refreshCartProduct,
 } from './cart';
 
 const router = useRouter();
@@ -47,6 +49,7 @@ const closeCart = () => {
 };
 
 const submitOrder = async () => {
+  if (isSubmittingOrder.value) return;
   if (!checkoutForm.value.first_name.trim() || !checkoutForm.value.phone.trim()) {
     orderErrorMessage.value = "Будь ласка, вкажіть ваше ім'я та контактний телефон";
     return;
@@ -70,11 +73,23 @@ const submitOrder = async () => {
       })),
     };
 
-    const res = await api.post('/orders', payload);
+    let key = await checkoutKey(payload, false);
+    if (!key) {
+      const current = await Promise.all(cartItems.value.map((item) => api.get(`/products/${item.id}`)));
+      const changes = current.map(({ data }) => refreshCartProduct(data));
+      if (changes.some(Boolean)) {
+        orderErrorMessage.value = 'Ціна або наявність змінилася. Перевірте кошик перед підтвердженням.';
+        return;
+      }
+      key = await checkoutKey(payload);
+    }
+    const res = await api.post('/orders', payload, { headers: { 'Idempotency-Key': key } });
     orderSuccessMessage.value = `Дякуємо! Ваше замовлення #${res.data.order_id} на суму ${Number(res.data.total_amount).toFixed(2)} ₴ успішно прийнято! Ми зв'яжемося з вами найближчим часом.`;
     clearCart();
+    sessionStorage.removeItem('checkout_attempt');
     checkoutForm.value = { first_name: '', last_name: '', phone: '', email: '' };
   } catch (err) {
+    if (err.response && err.response.status < 500) sessionStorage.removeItem('checkout_attempt');
     orderErrorMessage.value =
       'Помилка оформлення: ' + (err.response?.data?.detail || err.message);
   } finally {
@@ -183,7 +198,7 @@ const submitOrder = async () => {
                 <div class="cart-item-title">{{ item.name }}</div>
                 <div class="cart-item-price">
                   {{
-                    Number(item.discount_price || item.price).toFixed(2)
+                    Number(item.discount_price ?? item.price).toFixed(2)
                   }} ₴
                 </div>
               </div>
