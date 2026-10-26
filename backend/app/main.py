@@ -1,5 +1,6 @@
 import os
 import logging
+import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -17,13 +18,15 @@ from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
 from sqlalchemy import func as sa_func
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from alembic.config import Config as AlembicConfig
+from alembic.script import ScriptDirectory
+from app.config import PROJECT_DIR
 
 from app.auth import (
     LoginRequest,
@@ -51,6 +54,7 @@ from app.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+SCHEMA_REVISION = ScriptDirectory.from_config(AlembicConfig(str(PROJECT_DIR / 'database' / 'alembic.ini'))).get_current_head()
 
 
 @asynccontextmanager
@@ -64,18 +68,30 @@ async def lifespan(app):
 
 app = FastAPI(title="PhoenixClub Shop API", lifespan=lifespan)
 
-limiter = Limiter(key_func=get_remote_address, storage_uri=os.getenv("RATE_LIMIT_STORAGE_URI", "memory://"))
+from app.rate_limits import limiter
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+from app.accounts import router as account_router, oauth_router, PUBLIC_URL, SECURE, CurrentAccount, require_csrf
+from starlette.middleware.sessions import SessionMiddleware
+app.add_middleware(SessionMiddleware, secret_key=os.environ['JWT_SECRET_KEY'],
+                   session_cookie='phoenix_oauth', max_age=600,
+                   same_site='none' if SECURE else 'lax', https_only=SECURE)
+app.include_router(account_router)
+app.include_router(oauth_router)
+from app.support import router as support_router
+app.include_router(support_router)
+from app.customer_orders import router as customer_orders_router
+app.include_router(customer_orders_router)
 
 ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in ALLOWED_ORIGINS if origin.strip() and origin.strip() != "*"],
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-CSRF-Token"],
     expose_headers=["X-Total-Count"],
 )
 
@@ -94,6 +110,9 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 UPLOAD_DIR = os.path.join(STATIC_DIR, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
+# Python 3.12 slim images may lack the OS MIME entry for WebP. Explicitly register
+# it so browsers display verified uploads instead of receiving octet-stream.
+mimetypes.add_type('image/webp', '.webp')
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -111,7 +130,7 @@ async def health(db: AsyncSession = Depends(get_db)):
     try:
         await db.execute(text("SELECT id FROM orders LIMIT 0"))
         version = await db.scalar(text("SELECT version_num FROM alembic_version"))
-        if version != '0003':
+        if version != SCHEMA_REVISION:
             raise RuntimeError('Pending migrations')
     except Exception:
         raise HTTPException(503, 'Database is not ready')
@@ -157,7 +176,7 @@ async def login(request: Request, body: LoginRequest):
 
 @app.get("/api/categories", response_model=List[CategoryResponse])
 async def get_categories(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Category))
+    result = await db.execute(select(Category).order_by(Category.id))
     return result.scalars().all()
 
 
@@ -172,6 +191,37 @@ async def create_category(
     await db.commit()
     await db.refresh(new_category)
     return new_category
+
+
+@app.get('/api/admin/session')
+async def admin_session(admin: Annotated[str, Depends(get_current_admin)]):
+    return {'username': admin, 'is_admin': True}
+
+
+@app.put('/api/categories/{category_id}', response_model=CategoryResponse)
+async def update_category(category_id: int, payload: CategoryCreate,
+                          db: Annotated[AsyncSession, Depends(get_db)],
+                          _: Annotated[str, Depends(get_current_admin)]):
+    category = await db.scalar(select(Category).where(Category.id == category_id).with_for_update())
+    if category is None:
+        raise HTTPException(404, 'Категорію не знайдено')
+    category.name = payload.name
+    await db.commit()
+    await db.refresh(category)
+    return category
+
+
+@app.delete('/api/categories/{category_id}', status_code=204)
+async def delete_category(category_id: int, db: Annotated[AsyncSession, Depends(get_db)],
+                          _: Annotated[str, Depends(get_current_admin)]):
+    category = await db.scalar(select(Category).where(Category.id == category_id).with_for_update())
+    if category is None:
+        raise HTTPException(404, 'Категорію не знайдено')
+    if await db.scalar(select(Product.id).where(Product.category_id == category_id).limit(1)):
+        raise HTTPException(409, 'Спочатку перенесіть товари з цієї категорії або видаліть їх')
+    await db.delete(category)
+    await db.commit()
+    return Response(status_code=204)
 
 
 @app.get("/api/platforms", response_model=List[PlatformResponse])
@@ -270,7 +320,7 @@ async def create_product_with_images(
     for image in images:
         content = await image.read(MAX_UPLOAD_SIZE + 1)
         if len(content) > MAX_UPLOAD_SIZE:
-            raise HTTPException(413, 'Зображення перевищує допустимий розмір')
+            raise HTTPException(413, f'Файл {image.filename} перевищує {MAX_UPLOAD_SIZE // (1024 * 1024)} МБ')
         extension = await run_in_threadpool(validate_image, content, image.filename)
         prepared.append((content, extension))
     paths = []
@@ -343,15 +393,16 @@ async def delete_product(
     return {"status": "success", "message": "Товар видалено"}
 
 
-@app.post("/api/orders")
+@app.post("/api/orders", dependencies=[Depends(require_csrf)])
 @limiter.limit(os.getenv('CHECKOUT_RATE_LIMIT', '10/minute'))
 async def create_order(
     request: Request,
     payload: CheckoutRequest,
+    account: CurrentAccount,
     idempotency_key: Annotated[UUID, Header(alias="Idempotency-Key")],
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, use_cache=False),
 ):
-    return await checkout(db, payload, str(idempotency_key))
+    return await checkout(db, payload, str(idempotency_key), account.id)
 
 
 @app.get("/api/admin/orders", response_model=List[AdminOrderResponse])
@@ -387,7 +438,7 @@ async def get_admin_orders(
         items_data = [
             {
                 "product_id": it.product_id,
-                "product_name": it.product.name if it.product else "Видалений товар",
+                "product_name": it.product_name or (it.product.name if it.product else "Видалений товар"),
                 "quantity": it.quantity,
                 "price": float(it.price_at_purchase),
             }
@@ -401,6 +452,8 @@ async def get_admin_orders(
                 customer_phone=c_phone,
                 customer_email=c_email,
                 status=display_status(o.status),
+                payment_status=o.payment_status,
+                delivery_amount=o.delivery_amount,
                 total_amount=o.total_amount,
                 created_at=o.created_at,
                 updated_at=o.updated_at,
@@ -417,4 +470,4 @@ async def update_order_status(
     db: AsyncSession = Depends(get_db),
     _: str = Depends(get_current_admin),
 ):
-    return await change_status(db, order_id, payload.status)
+    return await change_status(db, order_id, payload.status, actor=f'admin:{_}')

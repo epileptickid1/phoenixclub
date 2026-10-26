@@ -4,46 +4,65 @@ services:
     image: postgres:17-bookworm
     restart: unless-stopped
     environment:
-      POSTGRES_DB: phoenixclub
-      POSTGRES_USER: phoenixclub
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run backend/setup_env.py first}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run backend/setup_env.py first}
+      POSTGRES_DB: ${POSTGRES_DB:-phoenixclub}
+      POSTGRES_USER: ${POSTGRES_USER:-phoenixclub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Missing POSTGRES_PASSWORD in .envs/app.env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Missing APP_DB_PASSWORD in .envs/app.env}
       POSTGRES_INITDB_ARGS: --encoding=UTF8
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./database/postgresql/init-app-user.sh:/docker-entrypoint-initdb.d/010-app-user.sh:ro
+      - ./database/docker/init-app-user.sh:/docker-entrypoint-initdb.d/010-app-user.sh:ro
     healthcheck:
-      test: [CMD-SHELL, "pg_isready -U phoenixclub -d phoenixclub"]
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 5s
       timeout: 5s
       retries: 20
     networks: [internal]
 
   migrate:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     environment:
       POSTGRES_HOST: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run backend/setup_env.py first}
-    command: [sh, -c, "alembic upgrade head && python seed.py && python grant_runtime.py"]
+      POSTGRES_DB: ${POSTGRES_DB:-phoenixclub}
+      POSTGRES_USER: ${POSTGRES_USER:-phoenixclub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Missing POSTGRES_PASSWORD in .envs/app.env}
+    command: [sh, -c, "alembic upgrade head && python database/scripts/grant_runtime.py"]
     depends_on:
       postgres:
         condition: service_healthy
     networks: [internal]
 
   backend:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     restart: unless-stopped
     environment:
       POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-phoenixclub}
       POSTGRES_USER: phoenixclub_app
-      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:?Run backend/setup_env.py first}
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Run backend/setup_env.py first}
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:?Missing APP_DB_PASSWORD in .envs/app.env}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Missing JWT_SECRET_KEY in .envs/app.env}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?Run backend/setup_env.py first}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?Missing ADMIN_PASSWORD_HASH in .envs/app.env}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
       CHECKOUT_RATE_LIMIT: ${CHECKOUT_RATE_LIMIT:-10/minute}
+      ACCOUNT_RATE_LIMIT: ${ACCOUNT_RATE_LIMIT:-20/minute}
+      CHECKOUT_METHODS_JSON: ${CHECKOUT_METHODS_JSON:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      APPLE_CLIENT_ID: ${APPLE_CLIENT_ID:-}
+      APPLE_CLIENT_SECRET: ${APPLE_CLIENT_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     volumes:
-      - uploads:/app/app/static/uploads
+      - uploads:/app/backend/app/static/uploads
     # API has no published port; Nginx replaces incoming forwarded-IP headers.
     command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, '8000', --proxy-headers, --forwarded-allow-ips, '*']
     depends_on:
@@ -66,9 +85,27 @@ services:
         condition: service_healthy
     networks: [api]
 
+  # Optional database GUI: see docs/database.md. Its login is separate from the shop.
+  pgadmin:
+    image: dpage/pgadmin4:9.18
+    profiles: [tools]
+    restart: unless-stopped
+    env_file:
+      - path: ./.envs/pgadmin.env
+        required: false
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5051}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal, api]
+
 volumes:
   postgres_data:
   uploads:
+  pgadmin_data:
 
 networks:
   internal:

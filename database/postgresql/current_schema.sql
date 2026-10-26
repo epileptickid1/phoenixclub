@@ -1,8 +1,8 @@
--- Generated from Alembic revisions 0001 through 0003. Run only in an EMPTY database.
+-- Generated from Alembic. For an empty PostgreSQL database only.
 BEGIN;
 
 CREATE TABLE alembic_version (
-    version_num VARCHAR(32) NOT NULL, 
+    version_num VARCHAR(32) NOT NULL,
     CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)
 );
 
@@ -161,5 +161,141 @@ ALTER TABLE repair_requests ADD CONSTRAINT ck_repairs_status CHECK (status IN ('
 
 UPDATE alembic_version SET version_num='0003' WHERE alembic_version.version_num = '0002';
 
-COMMIT;
+-- Running upgrade 0003 -> 0004
 
+INSERT INTO categories(name)
+        SELECT name FROM (VALUES ('Консолі'), ('Ігри'), ('Аксесуари')) AS defaults(name)
+        WHERE NOT EXISTS (SELECT 1 FROM categories);
+
+INSERT INTO platforms(name)
+        SELECT name FROM (VALUES ('PlayStation 5'), ('Xbox Series X'), ('Nintendo Switch'),
+        ('PlayStation 4'), ('Xbox One'), ('Retro')) AS defaults(name)
+        WHERE NOT EXISTS (SELECT 1 FROM platforms);
+
+UPDATE alembic_version SET version_num='0004' WHERE alembic_version.version_num = '0003';
+
+-- Running upgrade 0004 -> 0005
+
+CREATE TABLE accounts (
+    id UUID NOT NULL,
+    email VARCHAR(320) NOT NULL,
+    hashed_password VARCHAR(1024) NOT NULL,
+    is_active BOOLEAN NOT NULL,
+    is_superuser BOOLEAN NOT NULL,
+    is_verified BOOLEAN NOT NULL,
+    first_name VARCHAR(100) DEFAULT '' NOT NULL,
+    last_name VARCHAR(100) DEFAULT '' NOT NULL,
+    phone VARCHAR(20) DEFAULT '' NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (id)
+);
+
+CREATE UNIQUE INDEX ix_accounts_email ON accounts (email);
+
+CREATE TABLE account_sessions (
+    token VARCHAR(64) NOT NULL,
+    user_id UUID NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (token),
+    FOREIGN KEY(user_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_account_sessions_user_id ON account_sessions (user_id);
+
+CREATE INDEX ix_account_sessions_created_at ON account_sessions (created_at);
+
+CREATE TABLE account_identities (
+    id SERIAL NOT NULL,
+    account_id UUID NOT NULL,
+    provider VARCHAR(20) NOT NULL,
+    subject VARCHAR(255) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_account_identity UNIQUE (provider, subject),
+    FOREIGN KEY(account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_account_identities_account_id ON account_identities (account_id);
+
+UPDATE alembic_version SET version_num='0005' WHERE alembic_version.version_num = '0004';
+
+-- Running upgrade 0005 -> 0006
+
+CREATE TABLE store_messages (
+    id SERIAL NOT NULL,
+    account_id UUID NOT NULL,
+    sender VARCHAR(20) NOT NULL,
+    body TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT ck_store_messages_sender CHECK (sender IN ('customer','store')),
+    FOREIGN KEY(account_id) REFERENCES accounts (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_store_messages_account_id ON store_messages (account_id);
+
+ALTER TABLE repair_requests ADD COLUMN account_id UUID;
+
+ALTER TABLE repair_requests ADD FOREIGN KEY(account_id) REFERENCES accounts (id);
+
+CREATE INDEX ix_repair_requests_account_id ON repair_requests (account_id);
+
+ALTER TABLE repair_requests ADD COLUMN call_me BOOLEAN DEFAULT 'false' NOT NULL;
+
+ALTER TABLE repair_requests ADD COLUMN quote_approved BOOLEAN DEFAULT 'false' NOT NULL;
+
+ALTER TABLE repair_requests ADD COLUMN revision INTEGER DEFAULT '0' NOT NULL;
+
+ALTER TABLE repair_requests DROP CONSTRAINT ck_repairs_status;
+
+ALTER TABLE repair_requests ADD CONSTRAINT ck_repairs_status CHECK (status IN ('received','diagnosing','awaiting_parts','repairing','ready','returned','under_review','accepted','rejected','in_transit_to_center','under_repair','in_transit_to_customer','delivered','cancelled'));
+
+CREATE TABLE repair_events (
+    id SERIAL NOT NULL,
+    repair_id INTEGER NOT NULL,
+    actor VARCHAR(150) NOT NULL,
+    status VARCHAR(50) NOT NULL,
+    note TEXT NOT NULL,
+    quoted_cost NUMERIC(10, 2),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(repair_id) REFERENCES repair_requests (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_repair_events_repair_id ON repair_events (repair_id);
+
+UPDATE alembic_version SET version_num='0006' WHERE alembic_version.version_num = '0005';
+
+-- Running upgrade 0006 -> 0007
+
+ALTER TABLE orders ADD COLUMN account_id UUID;
+
+ALTER TABLE orders ADD FOREIGN KEY(account_id) REFERENCES accounts (id);
+
+CREATE INDEX ix_orders_account_id ON orders (account_id);
+
+ALTER TABLE orders ADD COLUMN delivery_snapshot JSONB;
+
+ALTER TABLE orders ADD COLUMN delivery_amount NUMERIC(10, 2) DEFAULT '0' NOT NULL;
+
+ALTER TABLE orders ADD COLUMN payment_method VARCHAR(100);
+
+ALTER TABLE orders ADD COLUMN payment_status VARCHAR(30) DEFAULT 'unknown' NOT NULL;
+
+ALTER TABLE order_items ADD COLUMN product_name VARCHAR(255);
+
+CREATE TABLE order_events (
+    id SERIAL NOT NULL,
+    order_id INTEGER NOT NULL,
+    actor VARCHAR(150) NOT NULL,
+    status VARCHAR(50) NOT NULL,
+    note TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(order_id) REFERENCES orders (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_order_events_order_id ON order_events (order_id);
+
+UPDATE alembic_version SET version_num='0007' WHERE alembic_version.version_num = '0006';
+
+COMMIT;

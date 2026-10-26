@@ -1,0 +1,18 @@
+.account-page { max-width: 880px; margin: 32px auto; padding: 28px; background: #fff; color: #202027; border-top: 4px solid #e76320; border-radius: 4px; }
+.auth-page { max-width: 560px; }
+.account-page h1 { font-size: clamp(1.7rem, 4vw, 2.4rem); margin: 12px 0 20px; }
+.account-page p { line-height: 1.6; }
+.account-page .eyebrow { font-size: .8rem; font-weight: 800; letter-spacing: .08em; }
+.account-form { display: grid; gap: 18px; max-width: 540px; margin: 24px 0; }
+.account-form label { display: grid; gap: 8px; font-weight: 600; }
+.account-form input, .account-form textarea, .account-form select { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #76767f; border-radius: 5px; font: inherit; }
+.account-page button, .provider-buttons a { min-height: 44px; padding: 10px 16px; font: inherit; border: 1px solid #777; border-radius: 5px; cursor: pointer; background: #f6f6f6; color: #222; }
+.account-page button:disabled { cursor: not-allowed; opacity: .65; }
+.account-page .account-primary, .account-tabs [aria-pressed=true] { background: #222229; color: white; border-color: #222229; }
+.account-tabs, .provider-buttons { display: flex; gap: 10px; flex-wrap: wrap; margin: 24px 0; }
+.account-page .account-error { color: #a02121; }
+.account-page :focus-visible { outline: 3px solid #c95115; outline-offset: 3px; }
+.auth-page > a { display: block; margin-top: 24px; color: #853000; }
+.account-button { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: inherit; border: 1px solid currentColor; border-radius: 50%; margin-right: 12px; }
+.account-button svg { width: 25px; height: 25px; }
+@media (max-width: 600px) { .account-page { margin: 16px 12px; padding: 20px; } }

@@ -3,12 +3,18 @@ import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import api from '../api';
 import Pagination from '../components/Pagination.vue';
+import ProductFields from '../components/ProductFields.vue';
+import { productChanges } from '../productFields';
+import OrderDetails from '../components/OrderDetails.vue';
+import StoreChat from '../components/StoreChat.vue';
 
 const router = useRouter();
 const currentTab = ref('manage-products'); // За замовчуванням список товарів
 const fileInputRef = ref(null);
 
 const categories = ref([]);
+const platforms = ref([]);
+const savingEdit = ref(false);
 const productsList = ref([]);
 const loadingProducts = ref(false);
 const productPage = ref(1);
@@ -24,11 +30,14 @@ const form = ref({
   price: '',
   discount_price: '',
   category_id: null,
+  platform_id: null,
+  stock: 1,
   is_used: false,
 });
 
 // Стан редагування окремого товару
 const editingProduct = ref(null);
+const originalProduct = ref(null);
 
 const uploadedImages = ref([]);
 const mainImageIndex = ref(0);
@@ -39,7 +48,7 @@ const errorMessage = ref('');
 const loadCategories = async () => {
   try {
     const res = await api.get('/categories');
-    categories.value = res.data.filter(c => c.name !== 'string');
+    categories.value = res.data;
     if (categories.value.length > 0 && !form.value.category_id) {
       form.value.category_id = categories.value[0].id;
     }
@@ -64,6 +73,11 @@ const loadProducts = async () => {
 
 const ordersList = ref([]);
 const loadingOrders = ref(false);
+const orderDetails = ref(null);
+async function showOrder(id) {
+  try { orderDetails.value = (await api.get(`/admin/orders/${id}`)).data; }
+  catch (err) { errorMessage.value = err.response?.data?.detail || 'Не вдалося завантажити замовлення'; }
+}
 
 const loadOrders = async () => {
   try {
@@ -83,6 +97,7 @@ const changeOrderStatus = async (orderId, newStatus) => {
     await api.put(`/admin/orders/${orderId}/status`, { status: newStatus });
     const order = ordersList.value.find(o => o.id === orderId);
     if (order) order.status = newStatus;
+    if (orderDetails.value?.id === orderId) await showOrder(orderId);
   } catch (err) {
     errorMessage.value = err.response?.data?.detail || 'Не вдалося оновити статус замовлення';
     await loadOrders();
@@ -98,6 +113,7 @@ const transitions = {
 };
 onMounted(() => {
   loadCategories();
+  api.get('/platforms').then(({ data }) => { platforms.value = data; }).catch(() => { errorMessage.value = 'Не вдалося завантажити платформи'; });
   loadProducts();
   loadOrders();
 });
@@ -153,7 +169,8 @@ const submitProduct = async () => {
     if (form.value.discount_price !== '' && form.value.discount_price != null) {
       formData.append('discount_price', form.value.discount_price);
     }
-    formData.append('stock', 1);
+    formData.append('stock', form.value.stock);
+    if (form.value.platform_id != null) formData.append('platform_id', form.value.platform_id);
     formData.append('category_id', form.value.category_id);
     formData.append('is_used', form.value.is_used);
     formData.append('main_image_index', mainImageIndex.value);
@@ -175,6 +192,8 @@ const submitProduct = async () => {
     form.value.price = '';
     form.value.discount_price = '';
     form.value.is_used = false;
+    form.value.stock = 1;
+    form.value.platform_id = null;
     uploadedImages.value = [];
     mainImageIndex.value = 0;
     loadProducts();
@@ -186,25 +205,17 @@ const submitProduct = async () => {
   }
 };
 
-const toggleStock = async (product) => {
-  try {
-    const newStock = product.stock > 0 ? 0 : 1;
-    await api.put(`/admin/products/${product.id}`, {
-      stock: newStock
-    });
-    product.stock = newStock;
-  } catch (err) {
-    statusMessage.value = '';
-    errorMessage.value = 'Не вдалося змінити статус наявності';
-  }
-};
-
 // Відкриття редагування товару
 const openEditModal = (product) => {
+  errorMessage.value = '';
+  originalProduct.value = { ...product };
   editingProduct.value = {
     id: product.id,
     name: product.name,
     category_id: product.category_id,
+    platform_id: product.platform_id,
+    description: product.description,
+    specifications: product.specifications,
     price: product.price,
     discount_price: product.discount_price ?? null,
     stock: product.stock,
@@ -213,22 +224,17 @@ const openEditModal = (product) => {
 };
 
 const saveProductEdit = async () => {
+  if (savingEdit.value) return;
+  savingEdit.value = true;
   try {
-    await api.put(`/admin/products/${editingProduct.value.id}`, {
-      name: editingProduct.value.name,
-      category_id: editingProduct.value.category_id,
-      price: editingProduct.value.price,
-      discount_price: editingProduct.value.discount_price === '' || editingProduct.value.discount_price == null ? null : Number(editingProduct.value.discount_price),
-      stock: editingProduct.value.stock,
-      is_used: editingProduct.value.is_used
-    });
+    await api.put(`/admin/products/${editingProduct.value.id}`, productChanges(originalProduct.value, editingProduct.value));
 
     editingProduct.value = null;
     loadProducts();
   } catch (err) {
     statusMessage.value = '';
     errorMessage.value = 'Помилка при збереженні змін';
-  }
+  } finally { savingEdit.value = false; }
 };
 
 // Видалення товару
@@ -249,6 +255,7 @@ const deleteProduct = async (id) => {
     <div class="admin-header">
       <div>
         <h1>ПАНЕЛЬ АДМІНІСТРАТОРА</h1>
+        <router-link to="/admin/support">Ремонт і чат із клієнтами</router-link>
         <p>Управління каталогом та товарами PhoenixClub</p>
       </div>
       <button @click="handleLogout" class="btn-logout">ВИХІД</button>
@@ -324,13 +331,7 @@ const deleteProduct = async (id) => {
                 </div>
               </td>
               <td>
-                <button 
-                  class="stock-toggle-btn"
-                  :class="item.stock > 0 ? 'in-stock' : 'out-of-stock'"
-                  @click="toggleStock(item)"
-                >
-                  {{ item.stock > 0 ? 'В НАЯВНОСТІ' : 'НЕМАЄ В НАЯВНОСТІ' }}
-                </button>
+                <span :class="item.stock > 0 ? 'in-stock' : 'out-of-stock'">{{ item.stock }} ??.</span>
               </td>
               <td class="actions-cell">
                 <button class="btn-action edit" @click="openEditModal(item)">РЕДАГУВАТИ</button>
@@ -345,49 +346,7 @@ const deleteProduct = async (id) => {
     <!-- ВКЛАДКА 2: Додати новий товар -->
     <div v-if="currentTab === 'add-product'" class="tab-content">
       <form @submit.prevent="submitProduct" class="product-form">
-        <div class="form-row">
-          <div class="form-group flex-2">
-            <label>НАЗВА ТОВАРУ</label>
-            <input v-model="form.name" required />
-          </div>
-          <div class="form-group">
-            <label>КАТЕГОРІЯ</label>
-            <select v-model="form.category_id" required>
-              <option v-for="cat in categories" :key="cat.id" :value="cat.id">
-                {{ cat.name }}
-              </option>
-            </select>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group">
-            <label>ЦІНА (ГРН)</label>
-            <input v-model="form.price" type="number" step="0.01" min="0" required />
-          </div>
-          <div class="form-group">
-            <label>АКЦІЙНА ЦІНА / ЗНИЖКА (ГРН, НЕОБОВ'ЯЗКОВО)</label>
-            <input v-model="form.discount_price" type="number" step="0.01" min="0" />
-          </div>
-          <div class="form-group checkbox-group">
-            <label>СТАН</label>
-            <label class="check-label">
-              <input v-model="form.is_used" type="checkbox" />
-              Вживаний товар (Б/В)
-            </label>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label>ОПИС</label>
-          <textarea v-model="form.description" rows="3"></textarea>
-        </div>
-
-        <div class="form-group">
-          <label>ТЕХНІЧНІ ХАРАКТЕРИСТИКИ</label>
-          <textarea v-model="form.specifications" rows="4"></textarea>
-        </div>
-
+        <ProductFields v-model="form" :categories="categories" :platforms="platforms" prefix="create" />
         <div class="images-section">
           <label>ФОТОГРАФІЇ ТОВАРУ</label>
           <div class="upload-controls">
@@ -395,11 +354,11 @@ const deleteProduct = async (id) => {
               ref="fileInputRef" 
               type="file" 
               multiple 
-              accept="image/*" 
+              accept=".jpg,.jpeg,.png,.webp,.gif"
               @change="onFilesSelected" 
               class="file-input" 
             />
-            <span class="upload-hint">Можна обирати фотографії по черзі</span>
+            <span class="upload-hint">До 5 фото, до 5 МБ кожне: JPG, PNG, WebP, GIF. Можна обирати по черзі.</span>
           </div>
 
           <p v-if="uploadedImages.length" class="hint">
@@ -451,7 +410,7 @@ const deleteProduct = async (id) => {
           </thead>
           <tbody>
             <tr v-for="order in ordersList" :key="order.id">
-              <td><strong>#{{ order.id }}</strong></td>
+              <td><button @click="showOrder(order.id)">#{{ order.id }} · Деталі</button></td>
               <td>{{ new Date(order.created_at).toLocaleDateString('uk-UA') }}</td>
               <td><strong>{{ order.customer_name }}</strong></td>
               <td>
@@ -478,6 +437,7 @@ const deleteProduct = async (id) => {
                   <option value="виконано" :disabled="order.status !== 'виконано' && !(transitions[order.status] || []).includes('виконано')">Виконано</option>
                   <option value="скасовано" :disabled="order.status !== 'скасовано' && !(transitions[order.status] || []).includes('скасовано')">Скасовано</option>
                 </select>
+                <p>Оплата: {{ order.payment_status === 'unpaid' ? 'Не оплачено' : order.payment_status === 'unknown' ? 'Невідомо' : order.payment_status }}</p>
               </td>
             </tr>
           </tbody>
@@ -485,50 +445,24 @@ const deleteProduct = async (id) => {
       </div>
     </div>
 
+    <section v-if="orderDetails && currentTab === 'orders'" class="account-page">
+      <button @click="orderDetails = null">Закрити деталі</button>
+      <OrderDetails :order="orderDetails" />
+      <StoreChat v-if="orderDetails.account_id" :key="orderDetails.account_id" :account-id="orderDetails.account_id" />
+    </section>
+
     <!-- Модальне вікно швидкого редагування товару -->
     <div v-if="editingProduct" class="modal-overlay" @click.self="editingProduct = null">
-      <div class="modal-box">
+      <form class="modal-box" @submit.prevent="saveProductEdit">
         <h2>РЕДАГУВАННЯ ТОВАРУ #{{ editingProduct.id }}</h2>
         
-        <div class="form-group">
-          <label>НАЗВА ТОВАРУ</label>
-          <input v-model="editingProduct.name" required />
-        </div>
-
-        <div class="form-row">
-          <div class="form-group">
-            <label>КАТЕГОРІЯ</label>
-            <select v-model="editingProduct.category_id">
-              <option v-for="cat in categories" :key="cat.id" :value="cat.id">
-                {{ cat.name }}
-              </option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>СТАН</label>
-            <label class="check-label modal-check">
-              <input v-model="editingProduct.is_used" type="checkbox" />
-              Вживаний (Б/В)
-            </label>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group">
-            <label>БАЗОВА ЦІНА (ГРН)</label>
-            <input v-model="editingProduct.price" type="number" step="0.01" />
-          </div>
-          <div class="form-group">
-            <label>АКЦІЙНА ЦІНА / ЗНИЖКА (ГРН)</label>
-            <input v-model="editingProduct.discount_price" type="number" step="0.01" placeholder="Залиште порожнім, якщо немає" />
-          </div>
-        </div>
-
+        <ProductFields v-model="editingProduct" :categories="categories" :platforms="platforms" prefix="edit" />
+        <p v-if="errorMessage" role="alert">{{ errorMessage }}</p>
         <div class="modal-actions">
-          <button class="btn-cancel" @click="editingProduct = null">СКАСУВАТИ</button>
-          <button class="btn-save" @click="saveProductEdit">ЗБЕРЕГТИ ЗМІНИ</button>
+          <button type="button" class="btn-cancel" @click="editingProduct = null" :disabled="savingEdit">СКАСУВАТИ</button>
+          <button type="submit" class="btn-save" :disabled="savingEdit">ЗБЕРЕГТИ ЗМІНИ</button>
         </div>
-      </div>
+      </form>
     </div>
   </div>
 </template>

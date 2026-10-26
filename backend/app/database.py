@@ -3,7 +3,7 @@ import os
 from sqlalchemy import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app import config  # Load root/backend dotenv files independently of the working directory.
+from app import config  # Load .envs/app.env independently of the working directory.
 
 
 def database_url():
@@ -14,7 +14,7 @@ def database_url():
         return explicit
     password = os.getenv("POSTGRES_PASSWORD")
     if not password:
-        raise RuntimeError("Run python backend/setup_env.py to configure PostgreSQL and authentication.")
+        raise RuntimeError("Run python scripts/setup_env.py to configure PostgreSQL and authentication.")
     return URL.create(
         "postgresql+asyncpg", username=os.getenv("POSTGRES_USER", "phoenixclub"),
         password=password, host=os.getenv("POSTGRES_HOST", "127.0.0.1"),

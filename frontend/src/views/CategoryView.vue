@@ -3,7 +3,7 @@ import { ref, watch, onMounted, computed } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../api';
 import Pagination from '../components/Pagination.vue';
-import { addToCart } from '../cart';
+import { addToCart, cartNotice } from '../cart';
 
 const route = useRoute();
 const props = defineProps({
@@ -39,6 +39,7 @@ const slugMap = {
 };
 
 const currentCategory = computed(() => {
+  if (/^[1-9][0-9]*$/.test(props.slug)) return categories.value.find(c => c.id === Number(props.slug)) || null;
   const targetName = slugMap[props.slug];
   if (!targetName) return null;
   return categories.value.find(
@@ -59,6 +60,7 @@ const fetchCategoryProducts = async () => {
   try {
     loading.value = true;
     const cat = currentCategory.value;
+    if (!cat && !route.query.q && props.slug !== 'all') { products.value = []; total.value = 0; error.value = 'Категорію не знайдено'; return; }
     const params = new URLSearchParams();
     if (cat?.id && !route.query.q) params.append('category_id', cat.id);
     params.append('page', page.value);
@@ -77,7 +79,7 @@ const fetchCategoryProducts = async () => {
 };
 
 const handleAddToCart = (product) => {
-  addToCart(product);
+  if (!addToCart(product).added) return;
   addedIds.value.add(product.id);
   setTimeout(() => {
     addedIds.value.delete(product.id);
@@ -109,6 +111,7 @@ onMounted(async () => {
       <h1 class="page-title">{{ pageTitle }}</h1>
     </div>
 
+    <p v-if="cartNotice" role="status">{{ cartNotice }}</p>
     <div v-if="loading" class="state-message">ЗАВАНТАЖЕННЯ ДАНИХ...</div>
     <div v-else-if="error" role="alert" class="state-message">{{ error }}</div>
     <div v-else-if="products.length === 0" class="state-message">

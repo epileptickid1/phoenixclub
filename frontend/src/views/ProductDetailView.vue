@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../api';
-import { addToCart } from '../cart';
+import { addToCart, cartNotice } from '../cart';
 
 const route = useRoute();
 let requestId = 0;
@@ -15,7 +15,7 @@ const isAdded = ref(false);
 
 const handleAddToCart = () => {
   if (product.value) {
-    addToCart(product.value);
+    if (!addToCart(product.value).added) return;
     isAdded.value = true;
     setTimeout(() => {
       isAdded.value = false;
@@ -121,6 +121,7 @@ watch(() => route.params.id, fetchProduct, { immediate: true });
                         </button>
                     </div>
 
+                    <p v-if="cartNotice" role="status">{{ cartNotice }}</p>
                     <div class="description-block">
                         <h3>ОПИС ТОВАРУ</h3>
                         <p class="description-text">

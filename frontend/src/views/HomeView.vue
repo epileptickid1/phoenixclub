@@ -1,4 +1,7 @@
 <script setup>
+import { onMounted } from 'vue';
+import { categories, loadCategories } from '../catalog';
+onMounted(loadCategories);
 </script>
 
 <template>
@@ -9,7 +12,7 @@
       <h1>ІГРОВЕ ОБЛАДНАННЯ ТА ЕКСПЕРТНИЙ СЕРВІС</h1>
       <p>Оригінальні консолі нового покоління, ліцензійні диски та професійний компонентний ремонт.</p>
       <div class="banner-actions">
-        <router-link to="/category/consoles" class="btn-main">ПЕРЕЙТИ ДО КОНСОЛЕЙ</router-link>
+        <router-link to="/category/all" class="btn-main">ПЕРЕЙТИ ДО КАТАЛОГУ</router-link>
       </div>
     </section>
 
@@ -17,24 +20,8 @@
     <h2 class="block-title">КАТЕГОРІЇ МАГАЗИНУ</h2>
     
     <div class="category-grid">
-      <router-link to="/category/consoles" class="category-block">
-        <div class="block-header">ОБЛАДНАННЯ</div>
-        <h3>КОНСОЛІ</h3>
-        <p>PlayStation 5, Xbox Series X, Nintendo Switch OLED — нові та перевірені вживані пристрої</p>
-        <span class="block-link">ДИВИТИСЬ КАТАЛОГ →</span>
-      </router-link>
-
-      <router-link to="/category/games" class="category-block">
-        <div class="block-header">ДИСКИ ТА КАРТРИДЖІ</div>
-        <h3>ІГРИ</h3>
-        <p>Свіжі релізи, культова класика та програма швидкого обміну дисків</p>
-        <span class="block-link">ДИВИТИСЬ КАТАЛОГ →</span>
-      </router-link>
-
-      <router-link to="/category/accessories" class="category-block">
-        <div class="block-header">АКСЕСУАРИ ТА ГЕЙМПАДИ</div>
-        <h3>АКСЕСУАРИ</h3>
-        <p>Бездротові контролери, зарядні станції, фірмові гарнітури та кабелі</p>
+      <router-link v-for="category in categories" :key="category.id" :to="`/category/${category.id}`" class="category-block">
+        <h3>{{ category.name }}</h3>
         <span class="block-link">ДИВИТИСЬ КАТАЛОГ →</span>
       </router-link>
 
@@ -42,7 +29,7 @@
         <div class="block-header service-header">СЕРВІСНИЙ ВІДДІЛ</div>
         <h3>ДІАГНОСТИКА ТА РЕМОНТ</h3>
         <p>Очищення від пилу, заміна термопасти та рідкого металу, ремонт стиків і роз'ємів</p>
-        <span class="block-link">ДЕТАЛЬНІШЕ ПРО РЕМОНТ →</span>
+        <router-link to="/repairs" class="block-link">ПОДАТИ ЗАЯВКУ НА РЕМОНТ →</router-link>
       </div>
     </div>
   </div>
