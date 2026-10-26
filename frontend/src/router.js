@@ -1,6 +1,12 @@
 import { createRouter, createWebHistory } from 'vue-router';
+import { refreshAccount } from './account';
 
 const routes = [
+  { path: '/checkout', component: () => import('./views/CheckoutView.vue'), meta: { requiresCustomer: true } },
+  { path: '/repairs', component: () => import('./views/RepairsView.vue'), meta: { requiresCustomer: true } },
+  { path: '/admin/support', component: () => import('./views/AdminSupportView.vue'), meta: { requiresAdmin: true } },
+  { path: '/auth', component: () => import('./views/AuthView.vue') },
+  { path: '/account', component: () => import('./views/AccountView.vue'), meta: { requiresCustomer: true } },
   {
     path: '/',
     name: 'home',
@@ -24,6 +30,11 @@ const routes = [
     component: () => import('./views/AdminLoginView.vue'),
   },
   {
+    path: '/admin/categories',
+    component: () => import('./views/CategoryManagementView.vue'),
+    meta: { requiresAdmin: true },
+  },
+  {
     path: '/admin',
     name: 'admin',
     component: () => import('./views/AdminView.vue'),
@@ -39,14 +50,17 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+  scrollBehavior(to, from, saved) { return saved || { top: 0 }; },
 });
 
-router.beforeEach((to, from, next) => {
+router.beforeEach(async (to) => {
+  if (to.meta.requiresCustomer) {
+    try { if (!await refreshAccount()) return { path: '/auth', query: { next: to.path } }; }
+    catch { return { path: '/auth', query: { next: to.path, error: 'connection' } }; }
+  }
   const hasToken = !!localStorage.getItem('auth_token');
   if (to.meta.requiresAdmin && !hasToken) {
-    next('/admin/login');
-  } else {
-    next();
+    return '/admin/login';
   }
 });
 

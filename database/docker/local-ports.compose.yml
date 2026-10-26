@@ -1,0 +1,6 @@
+# Optional access from desktop pgAdmin or an existing awesome-compose pgAdmin.
+# Combine with the root Compose file; keep the same project and database volume.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_LOCAL_PORT:-5433}:5432"

@@ -180,11 +180,18 @@ class CheckoutItem(BaseModel):
 
 
 class CheckoutRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     first_name: Name
     last_name: Name
     phone: str = Field(min_length=7, max_length=30)
     email: Optional[str] = Field(default=None, max_length=255)
     items: List[CheckoutItem] = Field(min_length=1, max_length=100)
+    delivery_method: str = Field(max_length=100)
+    delivery_city: Name
+    delivery_destination: str = Field(min_length=1, max_length=500)
+    payment_method: str = Field(max_length=100)
+    options_revision: str = Field(min_length=64, max_length=64)
+    expected_total: Optional[Decimal] = Field(default=None, ge=0, le=99999999.99, decimal_places=2)
 
     @field_validator('phone')
     @classmethod
@@ -218,6 +225,8 @@ class AdminOrderResponse(BaseModel):
     customer_phone: str
     customer_email: Optional[str] = None
     status: str
+    payment_status: str = 'unknown'
+    delivery_amount: Decimal = Decimal('0')
     total_amount: Decimal
     created_at: datetime
     updated_at: Optional[datetime] = None

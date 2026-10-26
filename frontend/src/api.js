@@ -20,7 +20,7 @@ api.interceptors.response.use(
         if (Array.isArray(error.response?.data?.detail)) {
             error.response.data.detail = error.response.data.detail.map((item) => item.msg).join('; ');
         }
-        if (error.response?.status === 401) {
+        if (error.response?.status === 401 && error.config?.headers?.Authorization) {
             localStorage.removeItem('auth_token');
             // Only redirect if on admin page
             if (window.location.pathname.startsWith('/admin') && !window.location.pathname.includes('/login')) {

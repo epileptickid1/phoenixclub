@@ -25,9 +25,9 @@ def validate_auth_config():
     if len(SECRET_KEY) < 32 or any(s in SECRET_KEY.lower() for s in ('change-me', 'replace', 'your-secret')):
         raise RuntimeError('Set JWT_SECRET_KEY to a random secret of at least 32 characters.')
     if not ADMIN_USERNAME.strip() or not re.fullmatch(r'\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}', ADMIN_PASSWORD_HASH):
-        raise RuntimeError('Set ADMIN_USERNAME and a valid ADMIN_PASSWORD_HASH; run backend/setup_env.py.')
+        raise RuntimeError('Set ADMIN_USERNAME and a valid ADMIN_PASSWORD_HASH; run scripts/setup_env.py.')
     if verify_password('admin123', ADMIN_PASSWORD_HASH):
-        raise RuntimeError('The default admin password is forbidden. Run backend/setup_env.py.')
+        raise RuntimeError('The default admin password is forbidden. Run scripts/setup_env.py.')
     if not 1 <= ACCESS_TOKEN_EXPIRE_MINUTES <= 1440:
         raise RuntimeError('ACCESS_TOKEN_EXPIRE_MINUTES must be between 1 and 1440.')
 

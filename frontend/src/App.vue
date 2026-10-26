@@ -1,101 +1,49 @@
 <script setup>
-import { ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, onMounted, watch, nextTick } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
+import { categories, loadCategories } from './catalog';
+import { isAdmin, refreshAdminSession } from './adminSession';
 import logoImg from './assets/logo.jpg';
-import api from './api';
-import { checkoutKey } from './checkout';
+import { account, refreshAccount } from './account';
+import './account.css';
 import {
   cartItems,
   cartCount,
   cartTotal,
+  cartNotice,
   updateQuantity,
+  setQuantity,
   removeFromCart,
-  clearCart,
-  refreshCartProduct,
 } from './cart';
 
 const router = useRouter();
+const route = useRoute();
+onMounted(() => { loadCategories(); refreshAdminSession(); refreshAccount().catch(() => {}); });
+watch(() => route.fullPath, refreshAdminSession);
 const searchQuery = ref('');
 const showCartModal = ref(false);
+const cartDialog = ref(null);
+let previousFocus;
 
 const handleSearch = () => {
   if (searchQuery.value.trim()) {
     router.push({
-      path: '/category/consoles',
+      path: '/category/all',
       query: { q: searchQuery.value.trim() },
     });
   }
 };
 
 // Оформлення замовлення
-const checkoutForm = ref({
-  first_name: '',
-  last_name: '',
-  phone: '',
-  email: '',
-});
-const isSubmittingOrder = ref(false);
-const orderSuccessMessage = ref('');
-const orderErrorMessage = ref('');
-
-const openCart = () => {
-  orderSuccessMessage.value = '';
-  orderErrorMessage.value = '';
-  showCartModal.value = true;
-};
-
-const closeCart = () => {
-  showCartModal.value = false;
-};
-
-const submitOrder = async () => {
-  if (isSubmittingOrder.value) return;
-  if (!checkoutForm.value.first_name.trim() || !checkoutForm.value.phone.trim()) {
-    orderErrorMessage.value = "Будь ласка, вкажіть ваше ім'я та контактний телефон";
-    return;
-  }
-  if (cartItems.value.length === 0) {
-    orderErrorMessage.value = 'Кошик порожній';
-    return;
-  }
-
-  try {
-    isSubmittingOrder.value = true;
-    orderErrorMessage.value = '';
-    const payload = {
-      first_name: checkoutForm.value.first_name.trim(),
-      last_name: checkoutForm.value.last_name.trim() || '-',
-      phone: checkoutForm.value.phone.trim(),
-      email: checkoutForm.value.email.trim() || null,
-      items: cartItems.value.map((i) => ({
-        product_id: i.id,
-        quantity: i.quantity,
-      })),
-    };
-
-    let key = await checkoutKey(payload, false);
-    if (!key) {
-      const current = await Promise.all(cartItems.value.map((item) => api.get(`/products/${item.id}`)));
-      const changes = current.map(({ data }) => refreshCartProduct(data));
-      if (changes.some(Boolean)) {
-        orderErrorMessage.value = 'Ціна або наявність змінилася. Перевірте кошик перед підтвердженням.';
-        return;
-      }
-      key = await checkoutKey(payload);
-    }
-    const res = await api.post('/orders', payload, { headers: { 'Idempotency-Key': key } });
-    orderSuccessMessage.value = `Дякуємо! Ваше замовлення #${res.data.order_id} на суму ${Number(res.data.total_amount).toFixed(2)} ₴ успішно прийнято! Ми зв'яжемося з вами найближчим часом.`;
-    clearCart();
-    sessionStorage.removeItem('checkout_attempt');
-    checkoutForm.value = { first_name: '', last_name: '', phone: '', email: '' };
-  } catch (err) {
-    if (err.response && err.response.status < 500) sessionStorage.removeItem('checkout_attempt');
-    orderErrorMessage.value =
-      'Помилка оформлення: ' + (err.response?.data?.detail || err.message);
-  } finally {
-    isSubmittingOrder.value = false;
-  }
-};
+const openCart = async () => { previousFocus = document.activeElement; showCartModal.value = true; await nextTick(); cartDialog.value?.querySelector('button')?.focus(); };
+const closeCart = () => { showCartModal.value = false; previousFocus?.focus(); };
+const startCheckout = () => { closeCart(); router.push('/checkout'); };
+function trapCartFocus(event) {
+  const elements = [...cartDialog.value.querySelectorAll('button:not(:disabled), input:not(:disabled), a[href]')];
+  const first = elements[0]; const last = elements.at(-1);
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+}
 </script>
 
 <template>
@@ -131,6 +79,9 @@ const submitOrder = async () => {
 
         <!-- Кнопка кошика -->
         <div class="nav-actions">
+          <router-link :to="account ? '/account' : '/auth'" class="account-button" aria-label="Особистий кабінет" title="Особистий кабінет">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3M18 3l3 3"/></svg>
+          </router-link>
           <button @click="openCart" class="cart-btn" type="button">
             КОШИК <span class="cart-badge">{{ cartCount }}</span>
           </button>
@@ -140,12 +91,9 @@ const submitOrder = async () => {
       <!-- Меню категорій -->
       <nav class="categories-nav">
         <div class="container cat-nav-container">
-          <router-link to="/category/consoles">КОНСОЛІ</router-link>
-          <router-link to="/category/games">ІГРИ</router-link>
-          <router-link to="/category/accessories">АКСЕСУАРИ</router-link>
-          <span class="repair-tab disabled-link" title="Розділ в розробці">
-            СЕРВІС ТА РЕМОНТ (СКОРО)
-          </span>
+          <router-link v-if="isAdmin" to="/admin/categories" class="category-add" aria-label="Керування категоріями" title="Додати, редагувати або видалити категорії">+</router-link>
+          <router-link v-for="category in categories" :key="category.id" :to="`/category/${category.id}`">{{ category.name.toUpperCase() }}</router-link>
+          <router-link class="repair-tab" to="/repairs">СЕРВІС ТА РЕМОНТ</router-link>
         </div>
       </nav>
     </header>
@@ -165,27 +113,21 @@ const submitOrder = async () => {
 
     <!-- Модальне вікно кошика та швидкого замовлення -->
     <div v-if="showCartModal" class="cart-overlay" @click.self="closeCart">
-      <div class="cart-modal">
+      <div class="cart-modal" ref="cartDialog" role="dialog" aria-modal="true" aria-labelledby="cart-heading" @keydown.esc.prevent="closeCart" @keydown.tab="trapCartFocus">
         <div class="cart-modal-header">
-          <h2>ВАШ КОШИК ({{ cartCount }})</h2>
-          <button class="cart-close-btn" @click="closeCart">✕</button>
+          <h2 id="cart-heading">ВАШ КОШИК ({{ cartCount }})</h2>
+          <button class="cart-close-btn" aria-label="Закрити кошик" @click="closeCart">✕</button>
         </div>
 
         <!-- Успішне оформлення -->
-        <div v-if="orderSuccessMessage" class="cart-success-box">
-          <div class="success-icon">✓</div>
-          <p>{{ orderSuccessMessage }}</p>
-          <button class="btn-main-wide" @click="closeCart">ПРОДОВЖИТИ ПОКУПКИ</button>
-        </div>
-
-        <!-- Порожній кошик -->
-        <div v-else-if="cartItems.length === 0" class="cart-empty-box">
+        <div v-if="cartItems.length === 0" class="cart-empty-box">
           <p>Ваш кошик наразі порожній.</p>
           <button class="btn-main-wide" @click="closeCart">ПЕРЕЙТИ ДО КАТАЛОГУ</button>
         </div>
 
         <!-- Список товарів у кошику -->
         <div v-else class="cart-modal-body">
+          <p v-if="cartNotice" role="status">{{ cartNotice }}</p>
           <div class="cart-items-list">
             <div v-for="item in cartItems" :key="item.id" class="cart-item-row">
               <img
@@ -207,18 +149,23 @@ const submitOrder = async () => {
                   type="button"
                   class="qty-btn"
                   @click="updateQuantity(item.id, -1)"
+                  :disabled="item.quantity <= 1"
+                  :aria-label="`Зменшити кількість: ${item.name}`"
                 >
                   -
                 </button>
-                <span class="qty-num">{{ item.quantity }}</span>
+                <input class="qty-input" type="number" min="1" :max="Math.min(item.stock, 100) || 1" step="1" :value="item.quantity" :aria-label="`Кількість: ${item.name}`" @change="setQuantity(item.id, Number($event.target.value)); $event.target.value = item.quantity" />
                 <button
                   type="button"
                   class="qty-btn"
                   @click="updateQuantity(item.id, 1)"
+                  :disabled="item.quantity >= Math.min(item.stock, 100)"
+                  :aria-label="`Збільшити кількість: ${item.name}`"
                 >
                   +
                 </button>
               </div>
+              <p v-if="item.stock < item.quantity" class="stock-warning" role="status">{{ item.stock === 0 ? 'Товар наразі недоступний' : `Залишилося ${item.stock} шт. Зменште кількість.` }}</p>
               <button
                 type="button"
                 class="cart-item-remove"
@@ -237,47 +184,7 @@ const submitOrder = async () => {
 
           <!-- Форма швидкого замовлення -->
           <div class="checkout-section">
-            <h3>ШВИДКЕ ОФОРМЛЕННЯ ЗАМОВЛЕННЯ</h3>
-            <p class="checkout-hint">
-              Вкажіть ваші контакти, і наш менеджер зв'яжеться для уточнення доставки
-            </p>
-
-            <div class="checkout-grid">
-              <input
-                v-model="checkoutForm.first_name"
-                type="text"
-                placeholder="Ваше ім'я *"
-                required
-              />
-              <input
-                v-model="checkoutForm.last_name"
-                type="text"
-                placeholder="Прізвище"
-              />
-              <input
-                v-model="checkoutForm.phone"
-                type="tel"
-                placeholder="Номер телефону (+380...) *"
-                required
-              />
-              <input
-                v-model="checkoutForm.email"
-                type="email"
-                placeholder="Email (необов'язково)"
-              />
-            </div>
-
-            <p v-if="orderErrorMessage" class="order-err-msg">
-              {{ orderErrorMessage }}
-            </p>
-
-            <button
-              class="btn-checkout"
-              :disabled="isSubmittingOrder"
-              @click="submitOrder"
-            >
-              {{ isSubmittingOrder ? 'ОФОРМЛЕННЯ...' : 'ПІДТВЕРДИТИ ЗАМОВЛЕННЯ' }}
-            </button>
+            <button class="btn-checkout" @click="startCheckout">ОФОРМИТИ ЗАМОВЛЕННЯ</button>
           </div>
         </div>
       </div>
@@ -286,6 +193,10 @@ const submitOrder = async () => {
 </template>
 
 <style scoped>
+.category-add { font-size: 1.8rem; min-width: 44px; text-align: center; }
+.nav-actions { display: flex; align-items: center; flex-shrink: 0; }
+.qty-input { width: 62px; padding: 6px; border: 1px solid #777; }
+.stock-warning { color: #9f1b12; font-size: .85rem; }
 .app-layout {
   display: flex;
   flex-direction: column;
@@ -762,6 +673,7 @@ const submitOrder = async () => {
 }
 
 @media (max-width: 768px) {
+  .navbar { position: static; }
   .top-bar-content {
     flex-direction: column;
     align-items: center;
@@ -777,6 +689,7 @@ const submitOrder = async () => {
 
   .search-bar {
     order: 3;
+    flex-basis: 100%;
     max-width: 100%;
     width: 100%;
   }

@@ -27,6 +27,8 @@ backend/app/static/uploads/*
 .env.local
 .env.test
 backend/.env
+.envs/*
+!.envs/*.example
 .pytest_cache/
 backups/
 
@@ -38,3 +40,4 @@ backups/
 *.user
 Thumbs.db
 Desktop.ini
+tests/browser/results/
