@@ -1,12 +1,13 @@
 <script setup>
 import { ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
 import api from '../api';
+import { STORE_CHAT_PATH } from '../account';
 import { addToCart, cartNotice } from '../cart';
+import { applyProductMetadata, productMetadata, resetProductMetadata, takeInitialProduct } from '../productMetadata';
 
-const route = useRoute();
-let requestId = 0;
-
+const props = defineProps({
+  id: { type: String, required: true },
+});
 const product = ref(null);
 const activeImageUrl = ref('');
 const loading = ref(true);
@@ -23,29 +24,33 @@ const handleAddToCart = () => {
   }
 };
 
-const fetchProduct = async () => {
-  const currentRequest = ++requestId;
+const fetchProduct = async (id, _, onCleanup) => {
+  const controller = new AbortController();
+  onCleanup(() => {
+    controller.abort();
+    resetProductMetadata();
+  });
+
+  product.value = null;
+  loading.value = true;
   error.value = '';
   activeImageUrl.value = '';
   isAdded.value = false;
   try {
-    loading.value = true;
-    const res = await api.get(`/products/${route.params.id}`);
-    if (currentRequest !== requestId) return;
-    product.value = res.data;
-
-    
-    if (product.value.main_image_url) {
-      activeImageUrl.value = product.value.main_image_url;
-    } else if (product.value.images && product.value.images.length > 0) {
-      activeImageUrl.value = product.value.images[0].image_url;
-    }
+    const initial = takeInitialProduct(id);
+    const { data, headers } = initial
+      ? { data: initial.product }
+      : await api.get(`/products/${encodeURIComponent(id)}`, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    product.value = data;
+    activeImageUrl.value = data.main_image_url?.trim() || data.images?.[0]?.image_url?.trim() || '';
+    applyProductMetadata(initial?.metadata || productMetadata(data, headers?.['x-phoenix-product-url']));
   } catch (err) {
-    if (currentRequest !== requestId) return;
+    if (controller.signal.aborted) return;
     error.value = 'Не вдалося знайти інформацію про товар';
     console.error(err);
   } finally {
-    if (currentRequest === requestId) loading.value = false;
+    if (!controller.signal.aborted) loading.value = false;
   }
 };
 
@@ -53,14 +58,14 @@ const selectImage = (url) => {
   activeImageUrl.value = url;
 };
 
-watch(() => route.params.id, fetchProduct, { immediate: true });
+watch(() => props.id, fetchProduct, { immediate: true });
 </script>
 
 <template>
     <div class="product-page">
         <div v-if="loading" class="state-msg">ЗАВАНТАЖЕННЯ ТОВАРУ...</div>
         <div v-else-if="error" class="state-msg error">{{ error }}</div>
-        <div v-else-if="product" class="product-container">
+        <div v-else-if="product" class="product-container product-landing container-xl px-0">
 
             <div class="breadcrumbs">
                 <router-link to="/">ГОЛОВНА</router-link>
@@ -68,9 +73,9 @@ watch(() => route.params.id, fetchProduct, { immediate: true });
                 <span class="active">{{ product.name }}</span>
             </div>
 
-            <div class="product-layout">
+            <div class="product-layout row gy-4 gx-lg-5">
 
-                <div class="gallery-section">
+                <div class="gallery-section col-lg-6">
                     <div class="main-image-frame">
                         <img v-if="activeImageUrl"
                              :src="activeImageUrl"
@@ -83,17 +88,19 @@ watch(() => route.params.id, fetchProduct, { immediate: true });
 
                     
                     <div v-if="product.images && product.images.length > 1" class="thumbnails-row">
-                        <div v-for="img in product.images"
+                        <button v-for="img in product.images"
                              :key="img.id"
+                             type="button"
                              class="thumb-box"
                              :class="{ active: activeImageUrl === img.image_url }"
+                             :aria-pressed="activeImageUrl === img.image_url"
                              @click="selectImage(img.image_url)">
-                            <img :src="img.image_url" />
-                        </div>
+                            <img :src="img.image_url" :alt="`Фото товару ${product.name}`" />
+                        </button>
                     </div>
                 </div>
 
-                <div class="info-section">
+                <div class="info-section col-lg-6">
                     <div class="condition-badge">
                         <span v-if="product.is_used" class="pre-owned">ВЖИВАНИЙ (Б/В)</span>
                         <span v-else class="brand-new">НОВИЙ</span>
@@ -123,19 +130,20 @@ watch(() => route.params.id, fetchProduct, { immediate: true });
 
                     <p v-if="cartNotice" role="status">{{ cartNotice }}</p>
                     <div class="description-block">
-                        <h3>ОПИС ТОВАРУ</h3>
+                        <h2>ОПИС ТОВАРУ</h2>
                         <p class="description-text">
                             {{ product.description || 'Опис відсутній для цього товару.' }}
                         </p>
                     </div>
 
                     <div v-if="product.specifications" class="specs-block">
-                        <h3>ТЕХНІЧНІ ХАРАКТЕРИСТИКИ</h3>
+                        <h2>ТЕХНІЧНІ ХАРАКТЕРИСТИКИ</h2>
                         <pre class="specs-text">{{ product.specifications }}</pre>
                     </div>
                 </div>
             </div>
 
+            <router-link class="landing-contact" :to="STORE_CHAT_PATH">Чат із магазином</router-link>
         </div>
     </div>
 </template>
@@ -159,13 +167,6 @@ watch(() => route.params.id, fetchProduct, { immediate: true });
 .breadcrumbs .active {
   color: var(--accent-orange);
 }
-
-.product-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 48px;
-}
-
 
 .gallery-section {
   display: flex;
@@ -347,7 +348,7 @@ watch(() => route.params.id, fetchProduct, { immediate: true });
   margin-top: 16px;
 }
 
-h3 {
+h2 {
   font-size: 0.85rem;
   font-weight: 900;
   letter-spacing: 0.05em;
@@ -384,10 +385,7 @@ h3 {
   color: #dc2626;
 }
 
-@media (max-width: 850px) {
-  .product-layout {
-    grid-template-columns: 1fr;
-    gap: 32px;
-  }
+@media (max-width: 600px) {
+  .main-image-frame { height: min(380px, 85vw); }
 }
 </style>

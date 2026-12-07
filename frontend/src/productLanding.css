@@ -1,0 +1,27 @@
+.product-landing { padding-bottom: 4.8rem; }
+.product-landing .landing-contact {
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  z-index: 5;
+  padding: 0.85rem 1.1rem;
+  background: #111827;
+  border: 1px solid #111827;
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 700;
+  box-shadow: 0 2px 6px #11182733;
+}
+.landing-contact:hover { background: #374151; }
+.landing-contact:focus-visible { outline: 2px solid #c45a00; outline-offset: 3px; }
+.server-landing { padding-top: 2rem; }
+.server-landing h1 { margin: 0.75rem 0; font-size: clamp(1.7rem, 4vw, 2.5rem); overflow-wrap: anywhere; }
+.server-landing .landing-links { display: flex; gap: 1.2rem; margin-bottom: 1rem; }
+.server-landing .landing-links a, .server-landing > p a { text-decoration: underline; }
+.server-landing .landing-photo { display: grid; place-items: center; min-height: min(400px, 75vw); background: #f4f4f5; border: 1px solid var(--border); }
+.server-landing .main-img { max-width: 100%; max-height: 420px; object-fit: contain; }
+.server-landing .landing-price { font-size: 1.5rem; margin: 1rem 0; }
+.server-landing .landing-price del { margin-right: 0.6rem; color: var(--text-muted); font-size: 1rem; }
+.server-landing .landing-details { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 0.75rem; }
+.server-landing .landing-details h2 { font-size: 1rem; margin-bottom: 0.4rem; }
+.server-landing .landing-details p { white-space: pre-wrap; overflow-wrap: anywhere; }

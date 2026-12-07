@@ -69,7 +69,7 @@ async function submit() {
       </form>
       <form v-if="step === 2" class="account-form" @submit.prevent="step = 3">
         <h2>Доставка Новою поштою</h2>
-        <p v-if="!options?.delivery.length" role="status">Магазин ще налаштовує вартість доставки кур’єром, у відділення та поштомат. Оформлення поки недоступне. Ваш кошик збережено.</p>
+        <p v-if="!options?.delivery.length" role="status">Магазин ще налаштовує вартість доставки кур’єром, у відділення та поштомат. Оформлення поки недоступне.</p>
         <template v-else>
           <label>Спосіб доставки<select v-model="form.delivery_method" required><option value="" disabled>Оберіть спосіб</option><option v-for="item in options.delivery" :key="item.code" :value="item.code">{{ item.label }} · {{ Number(item.fee).toFixed(2) }} ₴</option></select></label>
           <label>Населений пункт<input v-model="form.delivery_city" maxlength="100" required /></label>

@@ -2,21 +2,21 @@ import os
 import logging
 import mimetypes
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlencode
 from uuid import UUID
-import uuid
 from decimal import Decimal
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi_offline import FastAPIOffline
 from fastapi.exceptions import RequestValidationError
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -26,19 +26,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
-from app.config import PROJECT_DIR
+from app.config import ALLOWED_ORIGINS, OAUTH_COOKIE, PROJECT_DIR, SECURE_COOKIES
+from app.directories import directories
+from app.bulk_prices import router as bulk_price_router
 
-from app.auth import (
-    LoginRequest,
-    Token,
-    authenticate_admin,
-    create_access_token,
-    get_current_admin,
-    validate_auth_config,
-)
+from app.auth import validate_auth_config
+from app.staff_sessions import get_current_admin, router as staff_router
+from app.admin_order_statistics import router as admin_order_statistics_router
+from app.catalog_products import PRODUCT_ID_LIMIT, build_product_response, load_product
 from app.database import get_db, engine
 from app.orders import checkout, change_status, display_status
-from app.uploads import validate_image
+from app.product_gallery import router as product_gallery_router
+from app.uploads import (MAX_PRODUCT_IMAGES, STATIC_DIR, UPLOAD_DIR, prepare_images,
+                         remove_unreferenced_uploads, write_upload)
 from app.models import Category, Order, OrderItem, Platform, Product, ProductImage
 from app.schemas import (
     AdminOrderResponse,
@@ -66,33 +66,57 @@ async def lifespan(app):
         await engine.dispose()
 
 
-app = FastAPI(title="PhoenixClub Shop API", lifespan=lifespan)
+app = FastAPIOffline(
+    title="PhoenixClub Shop API", lifespan=lifespan,
+    openapi_url="/api/openapi.json", docs_url="/api/docs", redoc_url="/api/redoc",
+    static_url="/api/docs-assets", swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect",
+    swagger_ui_parameters={"validatorUrl": None},
+)
+
+
+@app.get("/openapi.json", include_in_schema=False)
+async def openapi_alias():
+    return JSONResponse(app.openapi())
+
+
+@app.get("/docs", include_in_schema=False)
+@app.get("/redoc", include_in_schema=False)
+async def docs_alias(request: Request):
+    return RedirectResponse("/api" + request.url.path)
 
 from app.rate_limits import limiter
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-from app.accounts import router as account_router, oauth_router, PUBLIC_URL, SECURE, CurrentAccount, require_csrf
+from app.accounts import router as account_router, oauth_router, CurrentAccount, require_csrf
 from starlette.middleware.sessions import SessionMiddleware
 app.add_middleware(SessionMiddleware, secret_key=os.environ['JWT_SECRET_KEY'],
-                   session_cookie='phoenix_oauth', max_age=600,
-                   same_site='none' if SECURE else 'lax', https_only=SECURE)
+                   session_cookie=OAUTH_COOKIE, max_age=600,
+                   same_site='none' if SECURE_COOKIES else 'lax', https_only=SECURE_COOKIES)
 app.include_router(account_router)
+app.include_router(staff_router)
+app.include_router(bulk_price_router)
+app.include_router(product_gallery_router)
 app.include_router(oauth_router)
 from app.support import router as support_router
 app.include_router(support_router)
+from app.repair_feed import router as repair_feed_router
+app.include_router(repair_feed_router)
 from app.customer_orders import router as customer_orders_router
 app.include_router(customer_orders_router)
-
-ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+from app.customer_admin import router as customer_admin_router
+app.include_router(customer_admin_router)
+app.include_router(admin_order_statistics_router)
+from app.product_pages import router as product_pages_router, product_url
+app.include_router(product_pages_router)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in ALLOWED_ORIGINS if origin.strip() and origin.strip() != "*"],
+    allow_origins=sorted(ALLOWED_ORIGINS),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-CSRF-Token"],
-    expose_headers=["X-Total-Count"],
+    expose_headers=["X-Total-Count", "X-Phoenix-Product-URL"],
 )
 
 
@@ -105,18 +129,12 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-STATIC_DIR = os.path.join(BASE_DIR, "static")
-UPLOAD_DIR = os.path.join(STATIC_DIR, "uploads")
-os.makedirs(UPLOAD_DIR, exist_ok=True)
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 # Python 3.12 slim images may lack the OS MIME entry for WebP. Explicitly register
 # it so browsers display verified uploads instead of receiving octet-stream.
 mimetypes.add_type('image/webp', '.webp')
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-
-
-MAX_UPLOAD_SIZE = int(os.getenv("MAX_UPLOAD_SIZE_MB", "5")) * 1024 * 1024
 
 
 @app.exception_handler(IntegrityError)
@@ -137,47 +155,9 @@ async def health(db: AsyncSession = Depends(get_db)):
     return {"status": "ok"}
 
 
-def build_product_response(p: Product) -> ProductResponse:
-    main_img = next((img.image_url for img in p.images if img.is_main), None)
-    if not main_img and p.images:
-        main_img = p.images[0].image_url
-
-    return ProductResponse(
-        id=p.id,
-        name=p.name,
-        description=p.description,
-        specifications=p.specifications,
-        price=p.price,
-        discount_price=p.discount_price,
-        stock=p.stock,
-        is_used=p.is_used,
-        category_id=p.category_id,
-        platform_id=p.platform_id,
-        created_at=p.created_at,
-        images=[
-            {"id": img.id, "image_url": img.image_url, "is_main": img.is_main}
-            for img in p.images
-        ],
-        main_image_url=main_img,
-    )
-
-
-@app.post("/api/auth/login", response_model=Token)
-@limiter.limit("5/minute")
-async def login(request: Request, body: LoginRequest):
-    if not await run_in_threadpool(authenticate_admin, body.username, body.password):
-        raise HTTPException(
-            status_code=401,
-            detail="Невірне ім'я користувача або пароль",
-        )
-    access_token = create_access_token(data={"sub": body.username})
-    return Token(access_token=access_token)
-
-
 @app.get("/api/categories", response_model=List[CategoryResponse])
-async def get_categories(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Category).order_by(Category.id))
-    return result.scalars().all()
+async def get_categories(response: Response, db: AsyncSession = Depends(get_db)):
+    return await directories.read(Category, db, response)
 
 
 @app.post("/api/categories", response_model=CategoryResponse)
@@ -189,6 +169,7 @@ async def create_category(
     new_category = Category(name=category.name)
     db.add(new_category)
     await db.commit()
+    directories.invalidate(Category)
     await db.refresh(new_category)
     return new_category
 
@@ -207,6 +188,7 @@ async def update_category(category_id: int, payload: CategoryCreate,
         raise HTTPException(404, 'Категорію не знайдено')
     category.name = payload.name
     await db.commit()
+    directories.invalidate(Category)
     await db.refresh(category)
     return category
 
@@ -221,13 +203,32 @@ async def delete_category(category_id: int, db: Annotated[AsyncSession, Depends(
         raise HTTPException(409, 'Спочатку перенесіть товари з цієї категорії або видаліть їх')
     await db.delete(category)
     await db.commit()
+    directories.invalidate(Category)
     return Response(status_code=204)
 
 
 @app.get("/api/platforms", response_model=List[PlatformResponse])
-async def get_platforms(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Platform))
-    return result.scalars().all()
+async def get_platforms(response: Response, db: AsyncSession = Depends(get_db)):
+    return await directories.read(Platform, db, response)
+
+
+@app.get('/api/platforms/suggestions', response_model=list[PlatformResponse])
+async def platform_suggestions(q: Annotated[str, Query(min_length=3, max_length=100)],
+                               db: Annotated[AsyncSession, Depends(get_db)]):
+    term = q.strip()
+    if len(term) < 3:
+        raise HTTPException(422, 'Введіть принаймні три символи')
+    rows = await db.execute(select(Platform).where(Platform.name.icontains(term, autoescape=True))
+                            .order_by(Platform.name, Platform.id).limit(20))
+    return rows.scalars().all()
+
+
+@app.get('/api/platforms/{platform_id}', response_model=PlatformResponse)
+async def get_platform(platform_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
+    platform = await db.get(Platform, platform_id)
+    if platform is None:
+        raise HTTPException(404, 'Платформу не знайдено')
+    return platform
 
 
 @app.post("/api/platforms", response_model=PlatformResponse)
@@ -239,24 +240,89 @@ async def create_platform(
     new_platform = Platform(name=platform.name)
     db.add(new_platform)
     await db.commit()
+    directories.invalidate(Platform)
     await db.refresh(new_platform)
     return new_platform
 
 
-@app.get("/api/products", response_model=List[ProductResponse])
+@app.put('/api/platforms/{platform_id}', response_model=PlatformResponse)
+async def update_platform(platform_id: int, payload: PlatformCreate,
+                          db: Annotated[AsyncSession, Depends(get_db)],
+                          _: Annotated[str, Depends(get_current_admin)]):
+    platform = await db.scalar(select(Platform).where(Platform.id == platform_id).with_for_update())
+    if platform is None:
+        raise HTTPException(404, 'Платформу не знайдено')
+    platform.name = payload.name
+    await db.commit()
+    directories.invalidate(Platform)
+    await db.refresh(platform)
+    return platform
+
+
+@app.delete('/api/platforms/{platform_id}', status_code=204)
+async def delete_platform(platform_id: int, db: Annotated[AsyncSession, Depends(get_db)],
+                          _: Annotated[str, Depends(get_current_admin)]):
+    platform = await db.scalar(select(Platform).where(Platform.id == platform_id).with_for_update())
+    if platform is None:
+        raise HTTPException(404, 'Платформу не знайдено')
+    if await db.scalar(select(Product.id).where(Product.platform_id == platform_id).limit(1)):
+        raise HTTPException(409, 'Спочатку змініть платформу пов’язаних товарів або приберіть її в цих товарах')
+    await db.delete(platform)
+    await db.commit()
+    directories.invalidate(Platform)
+    return Response(status_code=204)
+
+
+class ProductPageResponse(BaseModel):
+    items: list[ProductResponse]
+    next_link: str | None = Field(
+        serialization_alias="nextLink",
+        description="Origin-relative link to the next page, or null at the end of the collection.",
+    )
+
+
+@app.get("/api/products")
 async def get_products(
+    request: Request,
     response: Response,
     category_id: Optional[int] = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
+    platform_id: Annotated[int | None, Query(ge=1)] = None,
+    min_price: Annotated[Decimal | None, Query(ge=0, le=99999999.99, decimal_places=2)] = None,
+    max_price: Annotated[Decimal | None, Query(ge=0, le=99999999.99, decimal_places=2)] = None,
+    is_used: bool | None = None,
+    in_stock: bool | None = None,
     page: Annotated[int, Query(ge=1, le=1000000)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    skip: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
     db: AsyncSession = Depends(get_db),
-):
-    offset = (page - 1) * page_size
+) -> list[ProductResponse] | ProductPageResponse:
+    """List products as an array, or as items and nextLink when skip or limit is supplied.
+
+    Limit overrides page_size. Skip sets a zero-based offset. The default offset
+    is (page - 1) times the effective page size.
+    """
+    offset_pagination = skip is not None or limit is not None
+    size = limit if limit is not None else page_size
+    offset = skip if skip is not None else (page - 1) * size
 
     query = select(Product).options(selectinload(Product.images))
     if category_id is not None:
         query = query.where(Product.category_id == category_id)
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(422, 'Мінімальна ціна не може перевищувати максимальну')
+    if platform_id is not None:
+        query = query.where(Product.platform_id == platform_id)
+    effective_price = sa_func.coalesce(Product.discount_price, Product.price)
+    if min_price is not None:
+        query = query.where(effective_price >= min_price)
+    if max_price is not None:
+        query = query.where(effective_price <= max_price)
+    if is_used is not None:
+        query = query.where(Product.is_used == is_used)
+    if in_stock is not None:
+        query = query.where(Product.stock > 0 if in_stock else Product.stock == 0)
 
     if q and q.strip():
         search_pattern = f"%{q.strip()}%"
@@ -268,27 +334,32 @@ async def get_products(
         )
 
     response.headers["X-Total-Count"] = str(await db.scalar(select(sa_func.count()).select_from(query.subquery())))
-    query = query.order_by(Product.created_at.desc(), Product.id.desc()).offset(offset).limit(page_size)
+    fetch_size = size + 1 if offset_pagination else size
+    query = query.order_by(Product.created_at.desc(), Product.id.desc()).offset(offset).limit(fetch_size)
     result = await db.execute(query)
     products = result.scalars().all()
+    items = [build_product_response(product) for product in products[:size]]
+    if not offset_pagination:
+        return items
 
-    return [build_product_response(p) for p in products]
+    next_link = None
+    if len(products) > size:
+        filters = ("category_id", "q", "platform_id", "min_price", "max_price", "is_used", "in_stock")
+        params = [(name, value) for name, value in request.query_params.items() if name in filters]
+        params.extend([("skip", str(offset + size)), ("limit", str(size))])
+        root_path = request.scope.get("root_path", "").rstrip("/")
+        path = request.app.url_path_for("get_products")
+        next_link = f"{root_path}{path}?{urlencode(params)}"
+    return ProductPageResponse(items=items, next_link=next_link)
 
 
 @app.get("/api/products/{product_id}", response_model=ProductResponse)
-async def get_product_by_id(product_id: int, db: AsyncSession = Depends(get_db)):
-    query = (
-        select(Product)
-        .options(selectinload(Product.images))
-        .where(Product.id == product_id)
-    )
-    result = await db.execute(query)
-    p = result.scalar_one_or_none()
-
-    if not p:
+async def get_product_by_id(product_id: int, response: Response, db: AsyncSession = Depends(get_db)):
+    product = await load_product(db, product_id) if 0 < product_id <= PRODUCT_ID_LIMIT else None
+    if product is None:
         raise HTTPException(status_code=404, detail="Товар не знайдено")
-
-    return build_product_response(p)
+    response.headers['X-Phoenix-Product-URL'] = product_url(product.id)
+    return product
 
 
 @app.post("/api/admin/products")
@@ -314,32 +385,22 @@ async def create_product_with_images(
     except ValidationError as exc:
         raise RequestValidationError(exc.errors())
     images = [image for image in images if image.filename]
-    if len(images) > 5 or (images and not 0 <= main_image_index < len(images)):
-        raise HTTPException(422, 'Максимум 5 зображень; оберіть коректне головне фото')
-    prepared = []
-    for image in images:
-        content = await image.read(MAX_UPLOAD_SIZE + 1)
-        if len(content) > MAX_UPLOAD_SIZE:
-            raise HTTPException(413, f'Файл {image.filename} перевищує {MAX_UPLOAD_SIZE // (1024 * 1024)} МБ')
-        extension = await run_in_threadpool(validate_image, content, image.filename)
-        prepared.append((content, extension))
-    paths = []
+    if len(images) > MAX_PRODUCT_IMAGES or (images and not 0 <= main_image_index < len(images)):
+        raise HTTPException(422, f'Максимум {MAX_PRODUCT_IMAGES} зображень; оберіть коректне головне фото')
+    prepared = await prepare_images(images)
+    uploaded_urls = []
     try:
         async with db.begin():
             product = Product(**data.model_dump())
             db.add(product)
             await db.flush()
             for idx, (content, extension) in enumerate(prepared):
-                filename = f'{uuid.uuid4()}{extension}'
-                path = Path(UPLOAD_DIR) / filename
-                paths.append(path)
-                await run_in_threadpool(path.write_bytes, content)
-                db.add(ProductImage(product_id=product.id, image_url=f'/static/uploads/{filename}',
+                url = await run_in_threadpool(write_upload, content, extension, uploaded_urls)
+                db.add(ProductImage(product_id=product.id, image_url=url,
                                     is_main=idx == main_image_index))
         return {'status': 'success', 'product_id': product.id}
     except Exception:
-        for path in paths:
-            await run_in_threadpool(path.unlink, missing_ok=True)
+        await remove_unreferenced_uploads(db, uploaded_urls)
         raise
 
 
@@ -382,14 +443,10 @@ async def delete_product(
 
     if await db.scalar(select(OrderItem.id).where(OrderItem.product_id == product_id).limit(1)):
         raise HTTPException(409, 'Товар має замовлення. Змініть наявність замість видалення.')
-    image_paths = [Path(UPLOAD_DIR) / Path(image.image_url).name for image in product.images]
+    urls = [image.image_url for image in product.images]
     await db.delete(product)
     await db.commit()
-    for path in image_paths:
-        try:
-            await run_in_threadpool(path.unlink, missing_ok=True)
-        except OSError:
-            logger.exception('Could not remove unused image %s', path.name)
+    await remove_unreferenced_uploads(db, urls)
     return {"status": "success", "message": "Товар видалено"}
 
 

@@ -1,12 +1,12 @@
 import os
 import re
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import datetime
+from uuid import uuid4
 
 import bcrypt
 from app import config
-from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi import HTTPException, status
+from fastapi.security import HTTPBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field
 
@@ -31,7 +31,10 @@ def validate_auth_config():
     if not 1 <= ACCESS_TOKEN_EXPIRE_MINUTES <= 1440:
         raise RuntimeError('ACCESS_TOKEN_EXPIRE_MINUTES must be between 1 and 1440.')
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+staff_bearer = HTTPBearer(
+    scheme_name="StaffBearer", bearerFormat="JWT", auto_error=False,
+    description="Paste the access_token returned by POST /api/auth/login (JSON username and password).",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -61,13 +64,8 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-    to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (
-        expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    )
-    to_encode.update({"exp": expire})
-    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+def create_access_token(username: str, expires: datetime) -> str:
+    return jwt.encode({"sub": username, "exp": expires, "jti": uuid4().hex}, SECRET_KEY, algorithm=ALGORITHM)
 
 
 def authenticate_admin(username: str, password: str) -> bool:
@@ -76,17 +74,17 @@ def authenticate_admin(username: str, password: str) -> bool:
     return verify_password(password, ADMIN_PASSWORD_HASH)
 
 
-async def get_current_admin(token: str = Depends(oauth2_scheme)) -> str:
-    credentials_exception = HTTPException(
+def unauthorized():
+    return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Невалідний або прострочений токен",
         headers={"WWW-Authenticate": "Bearer"},
     )
+def staff_identity(token: str) -> str:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options={"require_exp": True, "require_sub": True})
-        username: str = payload.get("sub")
-        if username is None or username != ADMIN_USERNAME:
-            raise credentials_exception
+        if payload.get("sub") != ADMIN_USERNAME or not payload.get("jti"):
+            raise unauthorized()
     except JWTError:
-        raise credentials_exception
-    return username
+        raise unauthorized()
+    return ADMIN_USERNAME

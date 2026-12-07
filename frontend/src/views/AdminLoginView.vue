@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import api from '../api';
+import api, { STAFF_MARKER } from '../api';
 
 const router = useRouter();
 const username = ref('');
@@ -13,11 +13,11 @@ const handleLogin = async () => {
   try {
     loading.value = true;
     error.value = '';
-    const res = await api.post('/auth/login', {
+    await api.post('/auth/login?browser=true', {
       username: username.value,
       password: password.value,
     });
-    localStorage.setItem('auth_token', res.data.access_token);
+    localStorage.setItem(STAFF_MARKER, crypto.randomUUID());
     router.push('/admin');
   } catch (err) {
     if (err.response?.status === 401) {

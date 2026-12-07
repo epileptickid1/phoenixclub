@@ -1,11 +1,15 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { account, accountError, customerApi, logout, refreshAccount } from '../account';
 import StoreChat from '../components/StoreChat.vue';
 import MyOrders from '../components/MyOrders.vue';
+import RepairsView from './RepairsView.vue';
+import { isAdmin } from '../adminSession';
 const router = useRouter();
-const tab = ref('profile');
+const route = useRoute();
+const sections = [['profile','Профіль'],['orders','Мої замовлення'],['repairs','Мої заявки на ремонт'],['chat','Чат із магазином'],['bonuses','Бонуси']];
+const tab = computed({ get: () => sections.some(([key]) => key === route.query.section) ? route.query.section : 'profile', set: section => router.push({ path: '/account', query: { section } }) });
 const profile = reactive({ first_name: '', last_name: '', phone: '' });
 const notice = ref('');
 const error = ref('');
@@ -25,20 +29,23 @@ async function run(action) {
 }
 async function save() { account.value = (await customerApi.patch('/account/me', profile)).data; notice.value = 'Профіль збережено.'; }
 async function verify() { await customerApi.post('/account/request-verify-token', { email: account.value.email }); notice.value = 'Перевірте вашу пошту.'; }
-async function signOut() { await logout(); await router.push('/auth'); }
+async function signOut() { if (!window.confirm('Вийти з облікового запису покупця?')) return; await logout(); await router.push('/auth'); }
 </script>
 <template>
-  <section class="account-page">
-    <p class="eyebrow">PHOENIXCLUB / МІЙ КАБІНЕТ</p>
+  <section class="account-page customer-dashboard">
     <h1>{{ account?.first_name ? `Вітаємо, ${account.first_name}` : 'Мій кабінет' }}</h1>
-    <router-link to="/repairs">Мої заявки на ремонт / подати заявку</router-link>
-    <nav class="account-tabs" aria-label="Особистий кабінет">
-      <button v-for="[key, label] in [['profile','Профіль'],['chat','Чат із магазином'],['bonuses','Бонуси'],['orders','Мої замовлення']]" :key="key" :aria-pressed="tab === key" @click="tab = key">{{ label }}</button>
+    <p v-if="isAdmin" class="session-notice">Ви в кабінеті покупця. Окремо активний доступ до панелі адміністратора; він не змінює права цього покупця.</p>
+    <div class="dashboard-layout">
+    <nav class="dashboard-menu" aria-label="Особистий кабінет">
+      <p class="account-identity">{{ account?.email }}</p>
+      <button v-for="[key, label] in sections" :key="key" :aria-pressed="tab === key" @click="tab = key; notice = ''; error = ''">{{ label }}</button>
       <button :disabled="busy" @click="run(signOut)">Вийти</button>
     </nav>
+    <div class="dashboard-content">
     <p v-if="error" role="alert" class="account-error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <form v-if="tab === 'profile'" class="account-form" @submit.prevent="run(save)">
+      <h2>Особисті дані</h2>
       <p>{{ account?.email }} · {{ account?.is_verified ? 'Пошту підтверджено' : 'Пошту не підтверджено' }}</p>
       <button v-if="mail && !account?.is_verified" type="button" :disabled="busy" @click="run(verify)">Підтвердити пошту</button>
       <label>Ім’я<input v-model="profile.first_name" maxlength="100" autocomplete="given-name" /></label>
@@ -46,8 +53,11 @@ async function signOut() { await logout(); await router.push('/auth'); }
       <label>Телефон<input v-model="profile.phone" type="tel" maxlength="20" autocomplete="tel" /></label>
       <button class="account-primary" :disabled="busy">Зберегти профіль</button>
     </form>
-    <div v-else-if="tab === 'bonuses'"><h2>Бонуси</h2><p>Бонусна програма ще не запущена. Правила нарахування та використання з’являться тут.</p></div>
+    <div v-else-if="tab === 'bonuses'" class="bonus-panel"><h2>Мої бонуси</h2><p class="bonus-state">Програма готується до запуску</p><p>Баланс поки недоступний. Коли магазин затвердить правила, тут з’являться ваші бонуси, історія нарахувань і списань.</p><h3>Як це працюватиме</h3><p>Перед запуском ми опублікуємо умови отримання, використання та строк дії бонусів. Наразі бонуси не нараховуються і не використовуються для оплати.</p></div>
     <div v-else-if="tab === 'chat'"><h2>Чат із магазином</h2><StoreChat /></div>
+    <RepairsView v-else-if="tab === 'repairs'" embedded />
     <div v-else><h2>Мої замовлення</h2><MyOrders /></div>
+    </div>
+    </div>
   </section>
 </template>

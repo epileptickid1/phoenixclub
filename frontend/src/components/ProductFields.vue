@@ -1,6 +1,7 @@
 <script setup>
+import PlatformPicker from './PlatformPicker.vue';
 const model = defineModel({ required: true });
-defineProps({ categories: Array, platforms: Array, prefix: { type: String, default: 'product' } });
+defineProps({ categories: Array, prefix: { type: String, default: 'product' } });
 </script>
 
 <template>
@@ -15,12 +16,7 @@ defineProps({ categories: Array, platforms: Array, prefix: { type: String, defau
           <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
         </select>
       </label>
-      <label :for="`${prefix}-platform`">Платформа (необов'язково)
-        <select :id="`${prefix}-platform`" v-model="model.platform_id">
-          <option :value="null">Без платформи</option>
-          <option v-for="p in platforms" :key="p.id" :value="p.id">{{ p.name }}</option>
-        </select>
-      </label>
+      <PlatformPicker :id="`${prefix}-platform`" v-model="model.platform_id" />
       <label :for="`${prefix}-price`">Ціна, грн
         <input :id="`${prefix}-price`" v-model="model.price" type="number" min="0" max="99999999.99" step="0.01" required />
       </label>

@@ -41,3 +41,10 @@ backups/
 Thumbs.db
 Desktop.ini
 tests/browser/results/
+
+/docs/
+/.agents/
+/tasks.txt
+/skill-lock.json
+/skills-lock.json
+/READMEold.md

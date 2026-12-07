@@ -1,34 +1,32 @@
 import axios from 'axios';
+import { retryCsrf, withCsrf } from './account.js';
 
-const api = axios.create({
-    baseURL: '/api'
+export const STAFF_MARKER = 'phoenix_staff_login';
+const api = axios.create({ baseURL: '/api', withCredentials: true });
+
+api.interceptors.request.use(async config => {
+  if (!config.csrfRetried) config.staffLogin = localStorage.getItem(STAFF_MARKER);
+  await withCsrf(config);
+  if (config.csrfRetried && config.staffLogin !== localStorage.getItem(STAFF_MARKER)) {
+    throw new axios.CanceledError('Staff session changed');
+  }
+  return config;
 });
 
-// Attach JWT token to every request if available
-api.interceptors.request.use((config) => {
-    const token = localStorage.getItem('auth_token');
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
+api.interceptors.response.use(response => response, error => {
+  if (Array.isArray(error.response?.data?.detail)) {
+    error.response.data.detail = error.response.data.detail.map(item => item.msg).join('; ');
+  }
+  // An old tab/request must not end a later login. The marker contains no credential.
+  if (error.response?.status === 401 && error.config?.staffLogin
+      && localStorage.getItem(STAFF_MARKER) === error.config.staffLogin) {
+    localStorage.removeItem(STAFF_MARKER);
+    window.dispatchEvent(new Event('admin-session-ended'));
+  }
+  if (error.response?.status === 403 && error.config?.staffLogin === localStorage.getItem(STAFF_MARKER)) {
+    return retryCsrf(api, error);
+  }
+  throw error;
 });
-
-// On 401, clear token and redirect to login
-api.interceptors.response.use(
-    (response) => response,
-    (error) => {
-        if (Array.isArray(error.response?.data?.detail)) {
-            error.response.data.detail = error.response.data.detail.map((item) => item.msg).join('; ');
-        }
-        if (error.response?.status === 401 && error.config?.headers?.Authorization) {
-            localStorage.removeItem('auth_token');
-            // Only redirect if on admin page
-            if (window.location.pathname.startsWith('/admin') && !window.location.pathname.includes('/login')) {
-                window.location.href = '/admin/login';
-            }
-        }
-        return Promise.reject(error);
-    }
-);
 
 export default api;

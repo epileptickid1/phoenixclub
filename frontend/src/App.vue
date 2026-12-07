@@ -1,10 +1,10 @@
 <script setup>
-import { ref, onMounted, watch, nextTick } from 'vue';
+import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { categories, loadCategories } from './catalog';
 import { isAdmin, refreshAdminSession } from './adminSession';
 import logoImg from './assets/logo.jpg';
-import { account, refreshAccount } from './account';
+import { account, refreshAccount, STORE_CHAT_PATH } from './account';
 import './account.css';
 import {
   cartItems,
@@ -20,6 +20,14 @@ const router = useRouter();
 const route = useRoute();
 onMounted(() => { loadCategories(); refreshAdminSession(); refreshAccount().catch(() => {}); });
 watch(() => route.fullPath, refreshAdminSession);
+watch(isAdmin, (active, wasActive) => {
+  if (wasActive && !active && route.meta.requiresAdmin) router.replace('/admin/login');
+});
+function syncAdmin(event) { if (!event.key || event.key === 'phoenix_staff_login') refreshAdminSession(); }
+onMounted(() => window.addEventListener('storage', syncAdmin));
+onUnmounted(() => window.removeEventListener('storage', syncAdmin));
+onMounted(() => window.addEventListener('admin-session-ended', refreshAdminSession));
+onUnmounted(() => window.removeEventListener('admin-session-ended', refreshAdminSession));
 const searchQuery = ref('');
 const showCartModal = ref(false);
 const cartDialog = ref(null);
@@ -52,7 +60,7 @@ function trapCartFocus(event) {
     <div class="top-bar">
       <div class="container top-bar-content">
         <span>ОБМІН ТА ВИКУП СТАРОЇ ТЕХНІКИ | TRADE-IN ГАРАНТІЯ</span>
-        <span>СЕРВІСНИЙ ВІДДІЛ: +380 (44) 000-00-00</span>
+        <router-link :to="STORE_CHAT_PATH">ЧАТ ІЗ МАГАЗИНОМ</router-link>
       </div>
     </div>
 
@@ -79,6 +87,7 @@ function trapCartFocus(event) {
 
         <!-- Кнопка кошика -->
         <div class="nav-actions">
+          <router-link v-if="isAdmin" to="/admin" class="staff-mode">Панель адміністратора</router-link>
           <router-link :to="account ? '/account' : '/auth'" class="account-button" aria-label="Особистий кабінет" title="Особистий кабінет">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3M18 3l3 3"/></svg>
           </router-link>

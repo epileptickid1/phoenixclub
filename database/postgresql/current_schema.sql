@@ -298,4 +298,33 @@ CREATE INDEX ix_order_events_order_id ON order_events (order_id);
 
 UPDATE alembic_version SET version_num='0007' WHERE alembic_version.version_num = '0006';
 
+-- Running upgrade 0007 -> 0008
+
+CREATE TABLE account_admin_events (
+    id SERIAL NOT NULL,
+    account_id UUID NOT NULL,
+    actor VARCHAR(150) NOT NULL,
+    active BOOLEAN NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(account_id) REFERENCES accounts (id)
+);
+
+CREATE INDEX ix_account_admin_events_account_id ON account_admin_events (account_id);
+
+UPDATE alembic_version SET version_num='0008' WHERE alembic_version.version_num = '0007';
+
+-- Running upgrade 0008 -> 0009
+
+CREATE TABLE staff_sessions (
+    token_digest VARCHAR(64) NOT NULL,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    PRIMARY KEY (token_digest)
+);
+
+CREATE INDEX ix_staff_sessions_expires_at ON staff_sessions (expires_at);
+
+UPDATE alembic_version SET version_num='0009' WHERE alembic_version.version_num = '0008';
+
 COMMIT;

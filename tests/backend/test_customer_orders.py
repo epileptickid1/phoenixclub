@@ -1,6 +1,6 @@
 from uuid import uuid4
 from test_accounts import customer
-from test_stack import admin, product
+from test_stack import product
 
 
 def body(client, product_id):

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { accountError, customerApi, refreshAccount, safeReturn } from '../account';
 const route = useRoute();
@@ -10,6 +10,7 @@ const password = ref('');
 const busy = ref(false);
 const error = ref(route.query.error ? 'Вхід через провайдера не завершено. Спробуйте ще раз або увійдіть за паролем. Якщо ця пошта вже зареєстрована, використайте наявний обліковий запис.' : '');
 const notice = ref('');
+const errorSummary = ref(null);
 const capabilities = ref({});
 const target = computed(() => safeReturn(route.query.next));
 onMounted(async () => {
@@ -41,7 +42,7 @@ async function submit() {
       await refreshAccount();
       await router.replace(target.value);
     }
-  } catch (err) { error.value = accountError(err); }
+  } catch (err) { error.value = accountError(err); await nextTick(); errorSummary.value?.focus(); }
   finally { busy.value = false; }
 }
 </script>
@@ -49,16 +50,16 @@ async function submit() {
   <section class="account-page auth-page">
     <p class="eyebrow">PHOENIXCLUB / ОБЛІКОВИЙ ЗАПИС</p>
     <h1>{{ labels[action] }}</h1>
-    <p>Ваш кошик збережено. Ви можете повернутися до покупок у будь-який момент.</p>
     <div class="account-tabs" v-if="['login', 'register'].includes(action)">
       <button :aria-pressed="action === 'login'" @click="changeAction('login')">Вхід</button>
       <button :aria-pressed="action === 'register'" @click="changeAction('register')">Реєстрація</button>
     </div>
     <form @submit.prevent="submit" class="account-form">
+      <p v-if="error" ref="errorSummary" tabindex="-1" role="alert" class="account-error">{{ error }}</p>
       <label v-if="!['reset', 'verify'].includes(action)">Електронна пошта<input type="email" v-model="email" autocomplete="email" maxlength="320" required /></label>
       <label v-if="['login', 'register', 'reset'].includes(action)">Пароль<input type="password" v-model="password" :autocomplete="action === 'login' ? 'current-password' : 'new-password'" :minlength="action === 'login' ? 1 : 12" maxlength="128" required /></label>
       <p v-if="['register', 'reset'].includes(action)">Від 12 до 128 символів. Можна використовувати менеджер паролів.</p>
-      <p v-if="error" role="alert" class="account-error">{{ error }}</p>
+      <p v-if="action === 'register'">Підходить пошта будь-якого провайдера, зокрема Yahoo, Gmail чи iCloud. Підтвердження пошти зараз не обов’язкове для входу.</p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <button class="account-primary" :disabled="busy">{{ busy ? 'Зачекайте…' : labels[action] }}</button>
     </form>

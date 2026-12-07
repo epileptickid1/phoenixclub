@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Реєстр ремонтів · PhoenixClub</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <span>PhoenixClub / Web3</span>
+      <span id="network" role="status">Підключення до локальної мережі…</span>
+    </header>
+    <section class="intro">
+      <h1>Реєстр ремонтів</h1>
+      <p>Перегляньте, як зміни стану демонстраційного ремонту записуються в смартконтракт.</p>
+    </section>
+    <div class="layout">
+      <section class="case-controls" aria-labelledby="case-title">
+        <h2 id="case-title">Демонстраційне звернення</h2>
+        <label>Звернення
+          <select id="case">
+            <option value="1001">№ 1001</option>
+            <option value="1002">№ 1002</option>
+            <option value="1003">№ 1003</option>
+          </select>
+        </label>
+        <label>Тестовий підписувач
+          <select id="role">
+            <option value="0">Працівник сервісного центру</option>
+            <option value="1">Клієнт</option>
+          </select>
+        </label>
+        <output id="account" aria-label="Адреса тестового підписувача"></output>
+        <p class="muted">Працівник може записати наступний етап. Клієнт може читати стан і журнал.</p>
+        <div class="buttons">
+          <button type="button" id="advance" disabled>Записати наступний етап</button>
+          <button type="button" id="refresh" class="secondary" disabled>Оновити з мережі</button>
+        </div>
+        <p id="result" role="status"></p>
+      </section>
+      <section class="life" aria-labelledby="status-title">
+        <h2 id="status-title">Етапи ремонту</h2>
+        <ol id="steps">
+          <li>Без запису</li>
+          <li>Прийнято</li>
+          <li>У ремонті</li>
+          <li>Готово до видачі</li>
+        </ol>
+        <h2>Журнал транзакцій</h2>
+        <p class="muted" id="empty">Для цього звернення ще немає записів.</p>
+        <ol id="journal"></ol>
+      </section>
+    </div>
+    <footer>
+      <span>Контракт <code id="contract"></code></span>
+      <span>Мережа Anvil і тестові звернення скидаються після перезапуску.</span>
+    </footer>
+  </main>
+</body>
+</html>

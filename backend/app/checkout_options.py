@@ -49,7 +49,7 @@ def public_options():
 def resolve_options(payload):
     options = public_options()
     if not options['ready']:
-        raise HTTPException(503, 'Оформлення тимчасово недоступне: магазин ще налаштовує вартість доставки та спосіб оплати. Кошик збережено.')
+        raise HTTPException(503, 'Оформлення тимчасово недоступне: магазин ще налаштовує вартість доставки та спосіб оплати.')
     if payload.options_revision != options['revision']:
         raise HTTPException(409, 'Умови доставки або оплати змінилися. Оновіть оформлення.')
     delivery = next((item for item in options['delivery'] if item['code'] == payload.delivery_method), None)

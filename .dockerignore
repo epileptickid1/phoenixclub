@@ -12,6 +12,7 @@
 **/.pytest_cache/
 .vs/
 frontend/
+labs/
 tests/
 docs/
 assets/

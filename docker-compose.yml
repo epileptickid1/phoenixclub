@@ -83,7 +83,7 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    networks: [api]
+    networks: [api, frontend]
 
   # Optional database GUI: see docs/database.md. Its login is separate from the shop.
   pgadmin:
@@ -111,3 +111,5 @@ networks:
   internal:
     internal: true
   api:
+  frontend:
+    internal: true

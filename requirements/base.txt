@@ -1,4 +1,6 @@
 fastapi==0.142.2
+fastapi-offline==1.7.7
+strawberry-graphql==0.341.2
 uvicorn[standard]==0.54.0
 SQLAlchemy[asyncio]==2.0.54
 greenlet==3.5.6

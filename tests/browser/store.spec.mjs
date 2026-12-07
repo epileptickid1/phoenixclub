@@ -1,18 +1,12 @@
-import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from './playwright.mjs';
+import { installStaffSession, adminHeaders, fillStaffLogin } from './admin.mjs';
 
 // No live-shop URLs or credentials: this suite is deliberately fixed to port 18080.
-const env = Object.fromEntries(readFileSync(new URL('../../.envs/test.env', import.meta.url), 'utf8').split(/\r?\n/)
-  .filter((line) => line && !line.startsWith('#')).map((line) => {
-    const index = line.indexOf('='); return [line.slice(0, index), line.slice(index + 1).replace(/^['"]|['"]$/g, '')];
-  }));
 
 test('cart survives authentication/back; lost order response retries once; owned history and support work', async ({ page, request }) => {
-  const login = await request.post('/api/auth/login', { data: { username: env.ADMIN_USERNAME, password: env.TEST_ADMIN_PASSWORD } });
-  expect(login.ok()).toBeTruthy();
-  const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
+  const headers = await adminHeaders(request);
   const categories = await (await request.get('/api/categories')).json();
   const created = await request.post('/api/admin/products', { headers, multipart: {
     name: `Browser product ${randomUUID()}`, category_id: String(categories[0].id), price: '10', stock: '3',
@@ -65,6 +59,12 @@ test('cart survives authentication/back; lost order response retries once; owned
   await page.getByRole('button', { name: 'Мої замовлення', exact: true }).click();
   await page.getByRole('button', { name: new RegExp(`#${orders[0].id} ·`) }).click();
   await expect(page.getByText('Browser Customer · +380671234567', { exact: false })).toBeVisible();
+  await page.screenshot({ path: fileURLToPath(new URL('./results/account-orders-desktop.png', import.meta.url)), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: fileURLToPath(new URL('./results/account-orders-mobile.png', import.meta.url)), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Скасувати замовлення до відправлення' }).click();
   await expect(page.getByText(/Виконання: скасовано/)).toBeVisible();
@@ -72,7 +72,8 @@ test('cart survives authentication/back; lost order response retries once; owned
   await page.getByLabel('Повідомлення', { exact: true }).fill('Browser customer message');
   await page.getByRole('button', { name: 'Надіслати', exact: true }).click();
   await expect(page.getByText('Browser customer message', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Мої заявки на ремонт / подати заявку' }).click();
+  await page.getByRole('button', { name: 'Мої заявки на ремонт', exact: true }).click();
+  await page.getByRole('button', { name: 'Подати заявку на ремонт', exact: true }).click();
   await page.getByLabel('Назва пристрою', { exact: true }).fill('Browser Xbox');
   await page.getByLabel('Опишіть несправність', { exact: true }).fill('No video');
   await page.getByRole('button', { name: 'Надіслати заявку', exact: true }).click();
@@ -88,23 +89,61 @@ test('cart survives authentication/back; lost order response retries once; owned
   await page.screenshot({ path: fileURLToPath(new URL('./results/repair-mobile.png', import.meta.url)), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.evaluate((token) => localStorage.setItem('auth_token', token), headers.Authorization.slice(7));
+  await installStaffSession(page, headers);
   await page.goto('/admin');
   await expect(page.getByRole('link', { name: 'Керування категоріями', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'ЗАМОВЛЕННЯ', exact: true }).click();
+  const [statistics] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/admin/order-status-summary'),
+    page.getByRole('button', { name: 'ЗАМОВЛЕННЯ', exact: true }).click(),
+  ]);
+  expect(statistics.ok()).toBeTruthy();
+  const summary = await statistics.json();
+  expect(summary.by_status.find(row => row.status === 'скасовано').count).toBeGreaterThan(0);
+  const chart = page.getByRole('region', { name: 'Замовлення за статусом виконання' });
+  const formatCount = count => new Intl.NumberFormat('uk-UA').format(count);
+  await expect(chart.locator('.chart-total strong')).toHaveText(formatCount(summary.total));
+  await expect(chart.locator('.status-count')).toHaveText(summary.by_status.map(row => formatCount(row.count)));
   await page.getByRole('button', { name: `#${orders[0].id} · Деталі`, exact: true }).click();
   await expect(page.getByRole('heading', { name: `Замовлення #${orders[0].id}`, exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Керування категоріями', exact: true }).click();
+  expect(errors).toEqual([]);
+});
+
+test('staff signs in through the form and manages a category independently of checkout', async ({ page, request }) => {
+  await page.goto('/admin/categories');
+  await expect(page).toHaveURL(/\/admin\/login$/);
+  const manage = page.getByRole('link', { name: 'Керування категоріями', exact: true });
+  await expect(manage).toHaveCount(0);
+  await fillStaffLogin(page);
+  await page.getByRole('button', { name: 'УВІЙТИ', exact: true }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await manage.click();
   const categoryName = `Browser category ${randomUUID().slice(0, 8)}`;
   await page.getByLabel('Назва нової категорії').fill(categoryName);
-  await page.getByRole('button', { name: 'Додати', exact: true }).click();
-  let row = page.locator('.category-manager li').filter({ hasText: categoryName });
-  await row.getByRole('button', { name: 'Редагувати', exact: true }).click();
-  await page.getByLabel('Нова назва категорії').fill(categoryName + ' renamed');
-  await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
-  row = page.locator('.category-manager li').filter({ hasText: categoryName + ' renamed' });
-  await row.getByRole('button', { name: 'Видалити', exact: true }).click();
-  await page.getByRole('button', { name: 'Так, видалити', exact: true }).click();
-  await expect(row).toHaveCount(0);
-  expect(errors).toEqual([]);
+  const [created] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/categories') && r.request().method() === 'POST'),
+    page.getByRole('button', { name: 'Додати', exact: true }).click(),
+  ]);
+  expect(created.ok()).toBeTruthy();
+  const { id } = await created.json();
+  const row = page.locator('.category-manager li').filter({ hasText: categoryName });
+  let removed = false;
+  try {
+    await row.getByRole('button', { name: 'Редагувати', exact: true }).click();
+    await page.getByLabel('Нова назва категорії').fill(categoryName + ' renamed');
+    await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
+    await expect(row).toContainText(categoryName + ' renamed');
+    await row.getByRole('button', { name: 'Видалити', exact: true }).click();
+    await page.getByRole('button', { name: 'Скасувати', exact: true }).click();
+    await expect(row).toBeVisible();
+    await row.getByRole('button', { name: 'Видалити', exact: true }).click();
+    await page.getByRole('button', { name: 'Так, видалити', exact: true }).click();
+    await expect(row).toHaveCount(0);
+    const categories = await (await request.get('/api/categories')).json();
+    expect(categories.some(category => category.id === id)).toBe(false);
+    removed = true;
+  } finally {
+    if (!removed) {
+      await request.delete(`/api/categories/${id}`, { headers: await adminHeaders(request) });
+    }
+  }
 });
