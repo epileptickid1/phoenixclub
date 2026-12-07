@@ -1,0 +1,144 @@
+name: phoenixclub-integrations
+
+x-catalog-origin: &catalog-origin http://phoenixclub-check-frontend-1
+x-broker: &broker
+  BROKER_URL: amqp://lab:lab-rabbit-local@rabbitmq:5672/%2F
+
+services:
+  api:
+    build: .
+    command: ["fastapi", "run", "lab/api.py", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *broker
+    ports:
+      - "127.0.0.1:18102:8000"
+    volumes:
+      - jobs:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      solr:
+        condition: service_healthy
+      quote:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build: .
+    command: ["python", "-m", "lab.worker"]
+    environment:
+      <<: *broker
+      CATALOG_ORIGIN: *catalog-origin
+      AZURE_STORAGE_CONNECTION_STRING: >-
+        DefaultEndpointsProtocol=http;AccountName=labassets;AccountKey=UEhPRU5JWENMVUItTE9DQUwtTEFCLU9OTFktQkxPQi1LRVk=;BlobEndpoint=http://azurite:10000/labassets;
+    volumes:
+      - jobs:/data
+    networks: [default, test-shop]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      solr:
+        condition: service_healthy
+      azurite:
+        condition: service_started
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    hostname: catalog-queue
+    environment:
+      RABBITMQ_DEFAULT_USER: lab
+      RABBITMQ_DEFAULT_PASS: lab-rabbit-local
+    ports:
+      - "127.0.0.1:18123:15672"
+    volumes:
+      - rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  solr:
+    image: solr:9.9.0
+    command: ["solr-precreate", "catalog"]
+    environment:
+      SOLR_HEAP: 256m
+    volumes:
+      - solr:/var/solr
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8983/solr/catalog/admin/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--location", "/data", "--disableProductStyleUrl"]
+    environment:
+      AZURITE_ACCOUNTS: labassets:UEhPRU5JWENMVUItTE9DQUwtTEFCLU9OTFktQkxPQi1LRVk=
+    ports:
+      - "127.0.0.1:18121:10000"
+    volumes:
+      - blob:/data
+    restart: unless-stopped
+
+  quote:
+    build: ./lambda
+    environment:
+      CATALOG_ORIGIN: *catalog-origin
+    ports:
+      - "127.0.0.1:18122:8080"
+    networks: [default, test-shop]
+    restart: unless-stopped
+
+  crm-db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: lab-odoo-db-local
+    volumes:
+      - crm-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "odoo", "-d", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+
+  crm:
+    image: odoo:18.0
+    environment:
+      HOST: crm-db
+      USER: odoo
+      PASSWORD: lab-odoo-db-local
+    command: ["odoo", "-d", "integration_crm", "--db-filter=^integration_crm$", "--no-database-list", "--without-demo=all", "--init=crm"]
+    depends_on:
+      crm-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18120:8069"
+    volumes:
+      - crm:/var/lib/odoo
+    restart: unless-stopped
+
+volumes:
+  jobs:
+  rabbitmq:
+  solr:
+  blob:
+  crm:
+  crm-db:
+
+networks:
+  test-shop:
+    external: true
+    name: phoenixclub-check_frontend

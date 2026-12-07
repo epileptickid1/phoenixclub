@@ -14,17 +14,27 @@ async function approve() {
 }
 </script>
 <template>
-  <article>
+  <article class="repair-detail">
     <h2>Ремонт #{{ repair.id }} · {{ repair.device_name }}</h2>
-    <p>{{ repairLabels[repair.status] || `Попередній статус: ${repair.status}` }}</p>
-    <p class="repair-description">{{ repair.issue_description }}</p>
+    <p><span class="record-status">{{ repairLabels[repair.status] || `Попередній статус: ${repair.status}` }}</span></p>
+    <h3>Несправність</h3><p class="repair-description">{{ repair.issue_description }}</p>
     <p v-if="repair.call_me">Клієнт просить зателефонувати: {{ repair.phone }}</p>
-    <p v-if="repair.estimated_cost != null">Запропонована вартість: <strong>{{ Number(repair.estimated_cost).toFixed(2) }} ₴</strong> · {{ repair.quote_approved ? 'Погоджено клієнтом' : 'Очікується погодження' }}</p>
+    <div v-if="repair.estimated_cost != null" class="repair-quote"><h3>Пропозиція магазину</h3><strong>{{ Number(repair.estimated_cost).toFixed(2) }} ₴</strong><p>{{ repair.quote_approved ? 'Погоджено клієнтом' : 'Очікується погодження' }}</p></div>
     <p v-if="error" role="alert" class="account-error">{{ error }}</p>
-    <button v-if="!admin && ['accepted','in_transit_to_center','under_repair'].includes(repair.status) && !repair.quote_approved" :disabled="busy" @click="approve">Погоджую вартість {{ Number(repair.estimated_cost).toFixed(2) }} ₴</button>
+    <button v-if="!admin && repair.estimated_cost != null && ['accepted','in_transit_to_center','under_repair'].includes(repair.status) && !repair.quote_approved" :disabled="busy" @click="approve">Погоджую вартість {{ Number(repair.estimated_cost).toFixed(2) }} ₴</button>
     <p v-if="!admin">Погодьте вартість перед відправленням пристрою. Для скасування зв’яжіться з магазином телефоном; інструкції щодо відправлення уточніть у чаті.</p>
     <h3>Історія заявки</h3>
-    <ol><li v-for="event in repair.history" :key="event.id"><time>{{ new Date(event.created_at).toLocaleString('uk-UA') }}</time> — {{ repairLabels[event.status] || event.status }}. {{ event.note }}<span v-if="event.quoted_cost != null"> · {{ Number(event.quoted_cost).toFixed(2) }} ₴</span></li></ol>
+    <ol class="event-timeline"><li v-for="event in repair.history" :key="event.id"><time>{{ new Date(event.created_at).toLocaleString('uk-UA') }}</time><strong>{{ repairLabels[event.status] || event.status }}</strong><p>{{ event.note }}</p><span v-if="event.quoted_cost != null">{{ Number(event.quoted_cost).toFixed(2) }} ₴</span></li></ol>
   </article>
 </template>
-<style scoped>.repair-description { white-space: pre-wrap; overflow-wrap: anywhere; } li { margin-bottom: 12px; line-height: 1.5; }</style>
+<style scoped>
+.repair-detail { overflow-wrap: anywhere; }
+.repair-description { white-space: pre-wrap; }
+.repair-quote { padding: 20px; background: #fff4eb; margin: 24px 0; }
+.repair-quote h3 { margin: 0 0 12px; }
+.repair-quote > strong { font-size: 1.5rem; }
+.event-timeline { list-style: none; border-left: 2px solid #e76320; padding-left: 20px; margin: 20px 0; }
+.event-timeline li { margin: 18px 0; line-height: 1.6; }
+.event-timeline strong { display: block; margin: 6px 0; }
+time { color: #666; font-size: .85rem; }
+</style>

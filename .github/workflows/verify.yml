@@ -19,6 +19,8 @@ jobs:
       - run: python tests/backend/create_env.py
       - run: docker compose --env-file .envs/test.env -p phoenixclub-check up --build -d --wait --wait-timeout 180
       - run: python -m pytest -c tests/pytest.ini -q
+      # Give both suites a fresh in-memory staff login quota on the isolated shop.
+      - run: docker compose --env-file .envs/test.env -p phoenixclub-check up --force-recreate --no-deps -d --wait --wait-timeout 180 backend frontend
       - run: npx playwright install --with-deps chromium && npm run test:browser
         working-directory: frontend
       - run: docker compose --env-file .envs/test.env -p phoenixclub-check run --rm migrate alembic check

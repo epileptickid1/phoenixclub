@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.accounts import CurrentAccount, Db, require_csrf
-from app.auth import get_current_admin
+from app.staff_sessions import get_current_admin
 from app.checkout_options import public_options, resolve_options
 from app.database import get_db
 from app.models import Order, OrderEvent, Product

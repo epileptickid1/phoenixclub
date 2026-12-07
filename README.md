@@ -1,29 +1,14 @@
 # PhoenixClub
 
-A console/game shop and repair-service project. The application uses **Vue 3 + FastAPI + PostgreSQL 17**, managed by Docker Compose. The earlier frontend prototype was reviewed separately; its folder is not present in the current workspace. Compose serves the Vue app.
+Інтернет-магазин ігрових консолей, ігор та аксесуарів із сервісом ремонту. Вітрина працює на Vue 3, API — на FastAPI, дані зберігаються в PostgreSQL. Сайт, API та базу запускає Docker Compose.
 
-## Start it again
+- **Покупець** може фільтрувати каталог, змінювати кількість товарів у кошику, увійти до кабінету, переглядати замовлення, писати магазину та стежити за ремонтом.
+- **Адміністратор** керує товарами, фото, категоріями, платформами й цінами. У панелі видно замовлення та заявки. Працівник може надіслати кошторис, змінити статус із записом в історії та відповісти покупцеві.
+- **Замовлення.** Сервер перевіряє ціни й залишки та захищає від дублювання замовлення під час повторного запиту. На тестовому стенді доставка й оплата доступні через навчальні налаштування. Для магазину потрібні погоджені тарифи та платіжний сервіс.
 
-Start Docker Desktop, open PowerShell in this folder, then run:
+## Локальний запуск
 
-```powershell
-docker compose --env-file .envs/app.env up -d --wait
-```
-
-Open **http://localhost:8080**; shop admin login is **http://localhost:8080/admin/login**. After changing source code, dependencies or Dockerfiles, use `up --build -d --wait` instead. Normal startup does not need Python, pip, npm, a new virtual environment or regenerated passwords.
-
-- Stop: `docker compose --env-file .envs/app.env stop`
-- Check: `docker compose --env-file .envs/app.env ps`
-- Logs: `docker compose --env-file .envs/app.env logs --tail=80 backend migrate`
-- Include pgAdmin: `docker compose --env-file .envs/app.env --profile tools up -d --wait`
-
-The optional pgAdmin opens at http://localhost:5051. Its separate login is stored in `.envs/pgadmin.env`; see the database guide to register the PostgreSQL server.
-
-The database and uploads persist in Docker volumes. `stop` and `down` preserve them; **`down -v` deletes volumes and their data**. A successful `migrate` container is expected to exit.
-
-## First setup only
-
-For a new checkout with no configuration (already done in your workspace):
+Потрібні Python і Docker Desktop у режимі Linux containers. Для першого запуску відкрийте PowerShell у корені проєкту.
 
 ```powershell
 python -m venv backend/venv
@@ -32,31 +17,54 @@ python -m venv backend/venv
 docker compose --env-file .envs/app.env up --build -d --wait
 ```
 
-The setup script asks for a shop admin password and generates database passwords/JWT credentials into ignored `.envs/app.env`. Existing configuration is preserved. It does not rotate passwords on a running database. PostgreSQL initialization and reference seeds are automatic; no manual SQL execution is required.
+Скрипт попросить пароль адміністратора й створить `.envs/app.env`. Надалі достатньо `docker compose --env-file .envs/app.env up -d --wait`. Додайте `--build` після зміни коду. Міграції запускаються автоматично.
 
-## Learn and develop
+- [Магазин](http://localhost:8080/) · [Адмінпанель](http://localhost:8080/admin/login) · [Swagger](http://localhost:8080/api/docs)
+- [Тестовий стенд і команди перевірки](.github/workflows/verify.yml) · [Схема PostgreSQL](database/postgresql/current_schema.sql)
+- [Спільний редактор](labs/studio/README.md) · [Публічні API](labs/public-apis/README.md) · [Пошук і локальні інтеграції](labs/integrations/README.md) · [Асистент і MCP](labs/assistant/README.md) · [Web3](labs/web3/README.md)
 
-The store update adds customer accounts, chat, repairs and account-required checkout. **Before updating an existing shop, read [accounts and checkout](docs/accounts-and-checkout.md): live checkout needs owner-approved delivery pricing and payment configuration.** Preview the isolated test stack at port 18080 and take a backup before applying migrations to the shop. Google/Apple credentials and email delivery are not configured yet.
+## Завдання курсу
 
-| Read this | For |
-| --- | --- |
-| [Database guide](docs/database.md) | How the SQL was created, where the data lives, migrations, credentials, pgAdmin and your awesome-compose workflow |
-| [Maintenance and development](docs/maintenance.md) | Backups, tests, local development, schema changes, uploads and deployment |
-| [Roadmap](docs/roadmap.md) | Unified requirements, completed phases and remaining decisions |
-| [Accounts and checkout](docs/accounts-and-checkout.md) | Try the new features; configure Google/Apple/email; understand the delivery/payment blockers |
-| [Checkout design](docs/checkout-design.md) | Approved flow, snapshots, ownership and pending integrations |
-| [Proposed frontend review](docs/frontend-review.md) | Findings and integration gaps; the proposed files remain unchanged |
-
-## File layout
-
-- `backend/app/` and `frontend/src/`: working application source.
-- `database/postgresql/current_schema.sql`: the only active standalone schema SQL file.
-- `database/migrations/` and `database/alembic.ini`: executable schema history and its configuration; still required.
-- `database/scripts/` and `database/docker/`: seeds, privileges and database tooling.
-- `database/backups/`: ignored database backups and a verified ZIP of retired files; contains private material.
-- `.envs/`: local credentials (ignored) and safe tracked examples.
-- `requirements/`, `tests/`, `scripts/`: Python dependencies, checks and operating utilities.
-- `assets/source-photos/`: original product photos; separate from runtime uploads.
-- `docs/`: the guides above. The original `todo.md` is incorporated into the roadmap.
-
-Root Compose/README files, Dockerfiles, npm manifests, `.github`, `.agents`, `.gitattributes`, `.gitignore`, `.dockerignore` and `skills-lock.json` remain in the locations used by their tools. `backend/venv` stays where it was created because its launchers contain absolute paths. `.vs` is ignored IDE-managed state. Removing those files as clutter would lose configuration or break discovery.
+| Завдання | Реалізація | Код |
+| --- | --- | --- |
+| C1 · MVC | Пов’язані моделі товару, фото, категорії й платформи. CRUD в API, сторінки Vue та серверна картка товару. | [Моделі](backend/app/models.py), [маршрути](backend/app/main.py), [картка](backend/app/product_pages.py) |
+| C2 · Cloud | Підготовлено Docker Compose для локального запуску. Публічний хостинг ще потрібно налаштувати. | [Compose](docker-compose.yml) |
+| C3 · CI/CD | GitHub Actions збирає застосунок і запускає перевірки. Автоматичне розгортання в хмарі очікує хостингу. | [Workflow](.github/workflows/verify.yml) |
+| C4 · Docker | Окремі сервіси PostgreSQL, міграцій, API та Nginx. | [Compose](docker-compose.yml) |
+| C5 · REST API | JSON CRUD для категорій і платформ. Створення товару з фото використовує multipart. Є Swagger і сценарій CRUD. | [API](backend/app/main.py), [демо](scripts/demo_categories.py) |
+| QA1 · Тести API | Pytest перевіряє HTTP-запити до окремого стенда з PostgreSQL. | [Тести API](tests/backend) |
+| C6 · Bootstrap | Сторінка товару з Bootstrap Grid, фото, ціною, описом і закріпленою кнопкою чату. | [HTML картки](backend/app/product_pages.py), [Vue](frontend/src/views/ProductDetailView.vue) |
+| C7 · SEO | Серверні метадані, canonical, JSON-LD, sitemap і 404. Для зовнішнього аудиту потрібен публічний URL. | [HTML та sitemap](backend/app/product_pages.py), [тести](tests/backend/test_product_pages.py) |
+| QA2 · E2E | Playwright перевіряє вітрину, кошик, доступ у кабінет, ремонт і дії адміністратора. | [Сценарії](tests/browser) |
+| B1 · Пагінація API | Каталог приймає `skip` і `limit` та повертає `nextLink` зі збереженням фільтрів. | [Маршрут](backend/app/main.py), [тести](tests/backend/test_catalog.py) |
+| C8 · Зовнішній API | Демо отримує пропозиції CheapShark та фільтрує їх за назвою і ціною. | [API](labs/public-apis/app.py), [сторінка](labs/public-apis/index.html) |
+| F1 · Статистика | Діаграма кількості замовлень за статусами для адміністратора. | [Агрегація](backend/app/admin_order_statistics.py), [діаграма](frontend/src/components/OrderStatusChart.vue) |
+| B2 · Другий зовнішній API | Демо отримує курс НБУ та обчислює орієнтовну ціну з USD у гривнях. | [Інтеграція](labs/public-apis/app.py) |
+| B3 · CRM | Локальне демо створює та читає навчальну угоду в Odoo CRM. | [Odoo](labs/integrations/lab/crm.py) |
+| C9 · Аналітика | Зовнішню систему аналітики ще потрібно вибрати й підключити. | — |
+| F2 · Автодоповнення | Пошук платформи від трьох символів із затримкою 250 мс. | [Компонент](frontend/src/components/PlatformPicker.vue), [API](backend/app/main.py) |
+| B4 · Пошук | Окремий сервіс індексує каталог у Solr/Lucene та шукає за текстом і фільтрами. | [Індекс і запити](labs/integrations/lab/catalog.py) |
+| C10 · Транспорти | WebSocket, довге й адаптивне HTTP-опитування для статусу ремонту. Скрипт порівнює затримку й кількість запитів. | [Сервер](backend/app/repair_feed.py), [вимірювання](scripts/compare_repair_transports.py) |
+| C11 · GraphQL | Підписка на зміни власної заявки через GraphQL і WebSocket. | [Схема](backend/app/repair_feed.py), [клієнт](frontend/src/repairFeed.js) |
+| C12 · Markdown | Блоковий редактор із відновленням документа, локальних чернеток та експортом. | [Блок](labs/studio/src/MarkdownBlock.vue), [стан](labs/studio/src/useStudio.js) |
+| F3 · Drag and Drop | Перетягування блоків і збереження порядку. | [Редактор](labs/studio/src/App.vue) |
+| C13 · Синхронізація | Два браузери отримують зміни документа через довге опитування. | [Клієнт](labs/studio/src/useStudio.js), [сервер](labs/studio/server/app.py) |
+| C14 · Спільні дії | Зміни та переміщення блоків у другому браузері підсвічуються й анімуються. | [Редактор](labs/studio/src/App.vue), [стилі](labs/studio/src/studio.css) |
+| C15 · Browser File API | Попередній перегляд локальних фото через `File` і `URL.createObjectURL`. | [Галерея](frontend/src/components/ProductGalleryEditor.vue) |
+| C16 · Автентифікація | Вхід через email і пароль. OAuth для Google та Apple потребує облікових даних провайдерів. | [Покупці](backend/app/accounts.py), [сесії працівників](backend/app/staff_sessions.py) |
+| F4 · MSAL.js | Для Microsoft Graph потрібні реєстрація застосунку та інтеграція MSAL. | — |
+| B5 · Ізоляція організацій | Studio перевіряє членство в кімнаті на сервері. Демо використовує локальні профілі. | [Серверне сховище](labs/studio/server/store.py) |
+| B6 · Feature flags | План Basic/Premium визначає доступ до спільної дошки в Studio. | [Перевірка плану](labs/studio/server/store.py) |
+| QA3 · Тести доступу | Перевіряються CSRF, відгук сесій, ролі й належність записів покупцеві. | [Покупці](tests/backend/test_accounts.py), [працівники](tests/backend/test_staff_sessions.py), [заявки](tests/backend/test_support.py) |
+| F5 · SPA | Існуюча вітрина Vue використовує Vue Router і JSON API. | [Маршрути](frontend/src/router.js), [API-клієнт](frontend/src/api.js) |
+| B7 · Serverless | Функція розраховує суму за ціною та залишком. Перевірена в локальному AWS Lambda Runtime Interface Emulator. | [Функція](labs/integrations/lambda/handler.py) |
+| C17 · Власний проєкт | Код магазину та демонстрацій у цьому репозиторії. Критерій завдання оцінює викладач. | [Магазин](frontend/src), [демо](labs) |
+| C18 · Спільна дошка | Учасники кімнати малюють на одній дошці та бачать нові фігури. | [Дошка](labs/studio/src/Board.vue), [стан](labs/studio/src/useStudio.js) |
+| F6 · Canvas | Дошка малює лінії, стрілки та прямокутники через Canvas 2D. | [Canvas](labs/studio/src/Board.vue) |
+| QA4 · Виправлення вразливості | Виправлення для окремої сторонньої вебсистеми ще не виконано. | — |
+| B8 · Черга завдань | RabbitMQ ставить індексацію в чергу. Worker обробляє завдання та повторює невдалі спроби. | [Брокер](labs/integrations/lab/broker.py), [worker](labs/integrations/lab/worker.py) |
+| B9 · Кеш API | Кеш категорій і платформ у пам’яті одного процесу. Запис оновлює відповідний кеш. | [Кеш](backend/app/directories.py), [тест](tests/backend/test_directories.py) |
+| C19 · Blob storage | Зображення демонстрації зберігаються в Azurite, локальному емуляторі Azure Blob. | [Копіювання фото](labs/integrations/lab/catalog.py), [Compose](labs/integrations/compose.yaml) |
+| C20 · Web3 | Solidity-реєстр етапів ремонту. Інтерфейс web3.js читає стан і виконує транзакцію на локальній Anvil. | [Контракт](labs/web3/contracts/RepairLedger.sol), [інтерфейс](labs/web3/public/app.js) |
+| C21 · ШІ-агент | Локальна Qwen3 через Ollama. SSE передає текст, виклики інструментів і їхні результати. | [Чат і SSE](labs/assistant/chat.mjs), [інтерфейс](labs/assistant/public/app.js) |
+| C22 · MCP | Чотири інструменти читання каталогу й один підтверджуваний запис у власний чат покупця. | [Сервер](labs/assistant/mcp.mjs), [перевірка](labs/assistant/test/shop.test.mjs) |

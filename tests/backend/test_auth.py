@@ -1,4 +1,3 @@
-import asyncio
 import sys
 from pathlib import Path
 
@@ -31,5 +30,5 @@ def test_missing_or_expired_token_is_rejected(monkeypatch, claims):
     monkeypatch.setattr(auth, 'ADMIN_USERNAME', 'admin')
     token = jwt.encode(claims, auth.SECRET_KEY, algorithm='HS256')
     with pytest.raises(HTTPException) as error:
-        asyncio.run(auth.get_current_admin(token))
+        auth.staff_identity(token)
     assert error.value.status_code == 401

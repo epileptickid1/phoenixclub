@@ -1,0 +1,14 @@
+{
+  "name": "phoenixclub-assistant-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/protocol.test.mjs",
+    "test:shop": "node --test test/shop.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

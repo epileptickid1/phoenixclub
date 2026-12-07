@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Асистент каталогу · PhoenixClub</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <a href="http://localhost:18080/">PhoenixClub<span> / тестовий магазин</span></a>
+      <span class="model" id="model" role="status">Перевіряємо Ollama…</span>
+    </header>
+    <div class="intro">
+      <h1>Асистент каталогу</h1>
+      <p>Запитайте про ігри, платформи, ціни або наявність товарів.</p>
+    </div>
+    <div class="workspace">
+      <section class="conversation" aria-label="Чат з асистентом">
+        <div class="transcript" id="transcript" role="log" aria-label="Повідомлення">
+          <div class="start">
+            <p>З чого почнемо?</p>
+            <button type="button" class="suggestion" data-prompt="Виклич інструмент list_categories і переліч категорії з тестового каталогу.">Які є категорії?</button>
+            <button type="button" class="suggestion" data-prompt="Виклич інструмент search_products з in_stock=true та limit=3. Які три товари є в наявності?">Що є в наявності?</button>
+          </div>
+        </div>
+        <form id="chat" class="composer">
+          <label for="question">Ваше запитання</label>
+          <textarea id="question" name="question" rows="2" maxlength="1500" required placeholder="Наприклад: чи є ігри для PlayStation?"></textarea>
+          <div class="actions">
+            <button type="submit" id="ask">Запитати</button>
+            <button type="button" id="cancel" class="secondary" hidden>Зупинити</button>
+          </div>
+        </form>
+      </section>
+      <aside aria-label="Інструменти й підтримка">
+        <section class="activity">
+          <h2>Дії асистента</h2>
+          <ol id="events" aria-label="Події запиту">
+            <li>Тут з’являться етапи запиту й виклики MCP.</li>
+          </ol>
+        </section>
+        <details id="support" class="support">
+          <summary>Написати працівнику магазину</summary>
+          <p>Повідомлення з’явиться у вашій розмові з працівником тестового магазину.</p>
+          <form id="login">
+            <label>Пошта тестового акаунта <input type="email" name="email" maxlength="254" autocomplete="username" required></label>
+            <label>Пароль <input type="password" name="password" maxlength="128" autocomplete="current-password" required></label>
+            <button type="submit">Увійти</button>
+          </form>
+          <div id="signed-in" hidden>
+            <form id="draft">
+              <label>Повідомлення <textarea name="body" rows="3" maxlength="1000" required></textarea></label>
+              <button type="submit">Переглянути</button>
+            </form>
+            <div id="preview" hidden>
+              <p><strong>Працівник отримає цей текст</strong></p>
+              <blockquote id="message-preview"></blockquote>
+              <div class="actions">
+                <button type="button" id="send">Підтвердити й надіслати</button>
+                <button type="button" id="edit" class="secondary">Редагувати</button>
+              </div>
+            </div>
+            <button type="button" id="logout" class="secondary">Вийти</button>
+          </div>
+          <p id="support-status" role="status"></p>
+        </details>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

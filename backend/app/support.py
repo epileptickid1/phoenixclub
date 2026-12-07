@@ -9,9 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.accounts import CurrentAccount, Db, require_csrf
-from app.auth import get_current_admin
+from app.staff_sessions import get_current_admin
 from app.models import Account, Customer, RepairEvent, RepairRequest, StoreMessage
 from app.rate_limits import limiter
+from app.repair_feed import repair_committed
 
 router = APIRouter(prefix='/api', tags=['store support'])
 Admin = Annotated[str, Depends(get_current_admin)]
@@ -104,6 +105,18 @@ class QuoteRevision(QuoteApproval):
     note: str = Field(min_length=1, max_length=2000)
 
 
+class RepairOverride(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    status: Literal['under_review', 'accepted', 'rejected', 'in_transit_to_center', 'under_repair', 'in_transit_to_customer', 'delivered', 'cancelled']
+    note: str = Field(min_length=1, max_length=2000)
+    revision: int = Field(ge=0)
+
+
+STATUS_LABELS = {'under_review': 'На розгляді', 'accepted': 'Прийнято', 'rejected': 'Відхилено',
+                 'in_transit_to_center': 'У дорозі до сервісу', 'under_repair': 'У ремонті',
+                 'in_transit_to_customer': 'У дорозі до клієнта', 'delivered': 'Доставлено', 'cancelled': 'Скасовано'}
+
+
 NEXT = {'under_review': {'accepted', 'rejected', 'cancelled'}, 'accepted': {'in_transit_to_center', 'cancelled'},
         'in_transit_to_center': {'under_repair'}, 'under_repair': {'in_transit_to_customer'},
         'in_transit_to_customer': {'delivered'}}
@@ -117,6 +130,12 @@ def repair_data(repair):
 def record(db, repair, actor, note):
     db.add(RepairEvent(repair_id=repair.id, actor=actor, status=repair.status,
                        quoted_cost=repair.estimated_cost, note=note))
+
+
+async def commit_repair(db, repair):
+    await db.commit()
+    repair_committed(repair.id)
+    await db.refresh(repair)
 
 
 @router.post('/account/repairs', status_code=201, dependencies=[Depends(require_csrf)])
@@ -171,15 +190,18 @@ async def approve_quote(repair_id: int, body: QuoteApproval, account: CurrentAcc
         repair.quote_approved = True
         repair.revision += 1
         record(db, repair, f'customer:{account.id}', 'Клієнт погодив актуальну ціну ремонту')
-        await db.commit()
-        await db.refresh(repair)
+        await commit_repair(db, repair)
     return repair_data(repair)
 
 
 @router.get('/admin/repairs')
-async def admin_repairs(admin: Admin, db: Db, offset: int = Query(0, ge=0)):
-    return [repair_data(row) for row in (await db.scalars(select(RepairRequest).order_by(
-        RepairRequest.id.desc()).offset(offset).limit(50))).all()]
+async def admin_repairs(admin: Admin, db: Db, offset: int = Query(0, ge=0), status: str | None = Query(None, max_length=50)):
+    query = select(RepairRequest).options(selectinload(RepairRequest.customer))
+    if status:
+        query = query.where(RepairRequest.status == status)
+    rows = (await db.scalars(query.order_by(RepairRequest.id.desc()).offset(offset).limit(50))).all()
+    return [{**repair_data(row), 'customer_name': f'{row.customer.first_name} {row.customer.last_name}'.strip(),
+             'customer_email': row.customer.email, 'phone': row.customer.phone} for row in rows]
 
 
 @router.get('/admin/repairs/{repair_id}')
@@ -205,6 +227,8 @@ async def change_repair(repair_id: int, body: RepairChange, admin: Admin, db: Db
     repair.status = body.status
     repair.revision += 1
     if body.status == 'accepted':
+        if repair.estimated_cost != body.estimated_cost:
+            repair.quote_approved = False
         repair.estimated_cost = body.estimated_cost
     record(db, repair, f'admin:{admin}', body.note or 'Статус оновлено магазином')
     if repair.account_id:
@@ -217,8 +241,7 @@ async def change_repair(repair_id: int, body: RepairChange, admin: Admin, db: Db
         if body.note:
             text += '\n' + body.note
         db.add(StoreMessage(account_id=repair.account_id, sender='store', body=text))
-    await db.commit()
-    await db.refresh(repair)
+    await commit_repair(db, repair)
     return repair_data(repair)
 
 
@@ -239,6 +262,27 @@ async def revise_quote(repair_id: int, body: QuoteRevision, admin: Admin, db: Db
         db.add(StoreMessage(account_id=repair.account_id, sender='store',
             body=f'Ремонт #{repair.id}: нова запропонована вартість {body.estimated_cost:.2f} ₴. '
                  f'Роботу призупинено до вашого погодження в розділі ремонту. {body.note}'))
-    await db.commit()
-    await db.refresh(repair)
+    await commit_repair(db, repair)
+    return repair_data(repair)
+
+
+@router.patch('/admin/repairs/{repair_id}/status-override')
+async def override_repair_status(repair_id: int, body: RepairOverride, admin: Admin, db: Db):
+    repair = await db.scalar(select(RepairRequest).where(RepairRequest.id == repair_id).with_for_update())
+    if not repair:
+        raise HTTPException(404, 'Заявку не знайдено')
+    if repair.revision != body.revision:
+        raise HTTPException(409, 'Заявка змінилася. Оновіть її перед ручною зміною статусу.')
+    if repair.status == body.status:
+        raise HTTPException(422, 'Оберіть інший статус')
+    previous = STATUS_LABELS.get(repair.status, repair.status)
+    repair.status = body.status
+    repair.revision += 1
+    # Correct the recorded operational state without forging customer approval,
+    # changing the price, or losing history. This also supports legacy statuses.
+    note = f'Ручна зміна статусу: {previous} → {STATUS_LABELS[body.status]}. Причина: {body.note}'
+    record(db, repair, f'admin:{admin}', note)
+    if repair.account_id:
+        db.add(StoreMessage(account_id=repair.account_id, sender='store', body=f'Ремонт #{repair.id}. {note}'))
+    await commit_repair(db, repair)
     return repair_data(repair)

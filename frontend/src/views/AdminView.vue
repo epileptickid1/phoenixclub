@@ -1,24 +1,41 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, ref, onMounted } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import api from '../api';
 import Pagination from '../components/Pagination.vue';
 import ProductFields from '../components/ProductFields.vue';
+import ProductGalleryEditor from '../components/ProductGalleryEditor.vue';
+import BulkPrices from '../components/BulkPrices.vue';
 import { productChanges } from '../productFields';
 import OrderDetails from '../components/OrderDetails.vue';
+import OrderStatusChart from '../components/OrderStatusChart.vue';
 import StoreChat from '../components/StoreChat.vue';
+import PlatformManager from '../components/PlatformManager.vue';
+import CustomerManager from '../components/CustomerManager.vue';
+import AdminSupportView from './AdminSupportView.vue';
+import { clearAdminSession } from '../adminSession';
 
 const router = useRouter();
-const currentTab = ref('manage-products'); // За замовчуванням список товарів
+const route = useRoute();
+const tabs = ['manage-products', 'add-product', 'orders', 'repairs', 'chat', 'platforms', 'customers'];
+const currentTab = computed({
+  get: () => tabs.includes(route.query.tab) ? route.query.tab : 'manage-products',
+  set: tab => router.push({ path: '/admin', query: { tab } }),
+});
 const fileInputRef = ref(null);
 
 const categories = ref([]);
-const platforms = ref([]);
 const savingEdit = ref(false);
 const productsList = ref([]);
 const loadingProducts = ref(false);
 const productPage = ref(1);
 const productTotal = ref(0);
+const priceSelection = ref([]);
+function pricesApplied(count) {
+  priceSelection.value = [];
+  statusMessage.value = 'Ціни оновлено. Товарів: ' + count;
+  loadProducts();
+}
 const orderPage = ref(1);
 const orderTotal = ref(0);
 
@@ -38,6 +55,10 @@ const form = ref({
 // Стан редагування окремого товару
 const editingProduct = ref(null);
 const originalProduct = ref(null);
+const galleryBusy = ref(false);
+const galleryDirty = ref(false);
+const fieldsSaved = ref(false);
+const editError = ref('');
 
 const uploadedImages = ref([]);
 const mainImageIndex = ref(0);
@@ -74,6 +95,7 @@ const loadProducts = async () => {
 const ordersList = ref([]);
 const loadingOrders = ref(false);
 const orderDetails = ref(null);
+const orderStatusRevision = ref(0);
 async function showOrder(id) {
   try { orderDetails.value = (await api.get(`/admin/orders/${id}`)).data; }
   catch (err) { errorMessage.value = err.response?.data?.detail || 'Не вдалося завантажити замовлення'; }
@@ -101,6 +123,8 @@ const changeOrderStatus = async (orderId, newStatus) => {
   } catch (err) {
     errorMessage.value = err.response?.data?.detail || 'Не вдалося оновити статус замовлення';
     await loadOrders();
+  } finally {
+    orderStatusRevision.value++;
   }
 };
 
@@ -113,7 +137,6 @@ const transitions = {
 };
 onMounted(() => {
   loadCategories();
-  api.get('/platforms').then(({ data }) => { platforms.value = data; }).catch(() => { errorMessage.value = 'Не вдалося завантажити платформи'; });
   loadProducts();
   loadOrders();
 });
@@ -149,9 +172,13 @@ const removeImage = (index) => {
   }
 };
 
-const handleLogout = () => {
-  localStorage.removeItem('auth_token');
-  router.push('/');
+const handleLogout = async () => {
+  if (!window.confirm('Вийти з панелі адміністратора? Обліковий запис покупця залишиться окремим.')) return;
+  try {
+    await api.post('/auth/logout');
+    clearAdminSession();
+    await router.push('/');
+  } catch { errorMessage.value = 'Не вдалося завершити сеанс. Перевірте з’єднання та повторіть вихід.'; }
 };
 
 // Створення товару
@@ -207,7 +234,10 @@ const submitProduct = async () => {
 
 // Відкриття редагування товару
 const openEditModal = (product) => {
-  errorMessage.value = '';
+  editError.value = '';
+  fieldsSaved.value = false;
+  galleryBusy.value = false;
+  galleryDirty.value = false;
   originalProduct.value = { ...product };
   editingProduct.value = {
     id: product.id,
@@ -223,17 +253,31 @@ const openEditModal = (product) => {
   };
 };
 
-const saveProductEdit = async () => {
-  if (savingEdit.value) return;
-  savingEdit.value = true;
-  try {
-    await api.put(`/admin/products/${editingProduct.value.id}`, productChanges(originalProduct.value, editingProduct.value));
+function updateProductPhotos(gallery) {
+  Object.assign(originalProduct.value, gallery);
+  const row = productsList.value.find(item => item.id === originalProduct.value.id);
+  if (row) Object.assign(row, gallery);
+}
 
-    editingProduct.value = null;
-    loadProducts();
+function closeEditModal() {
+  if (!savingEdit.value && !galleryBusy.value) editingProduct.value = null;
+}
+
+const saveProductEdit = async () => {
+  if (savingEdit.value || galleryBusy.value) return;
+  savingEdit.value = true;
+  editError.value = '';
+  try {
+    const changes = productChanges(originalProduct.value, editingProduct.value);
+    if (Object.keys(changes).length) {
+      await api.put(`/admin/products/${editingProduct.value.id}`, changes);
+      Object.assign(originalProduct.value, changes);
+    }
+    if (galleryDirty.value) fieldsSaved.value = true;
+    else editingProduct.value = null;
+    await loadProducts();
   } catch (err) {
-    statusMessage.value = '';
-    errorMessage.value = 'Помилка при збереженні змін';
+    editError.value = err.response?.data?.detail || 'Не вдалося зберегти дані товару';
   } finally { savingEdit.value = false; }
 };
 
@@ -255,7 +299,6 @@ const deleteProduct = async (id) => {
     <div class="admin-header">
       <div>
         <h1>ПАНЕЛЬ АДМІНІСТРАТОРА</h1>
-        <router-link to="/admin/support">Ремонт і чат із клієнтами</router-link>
         <p>Управління каталогом та товарами PhoenixClub</p>
       </div>
       <button @click="handleLogout" class="btn-logout">ВИХІД</button>
@@ -282,10 +325,18 @@ const deleteProduct = async (id) => {
       >
         ЗАМОВЛЕННЯ
       </button>
+      <button :class="{ active: currentTab === 'repairs' }" :aria-pressed="currentTab === 'repairs'" @click="currentTab = 'repairs'">РЕМОНТ</button>
+      <button :class="{ active: currentTab === 'chat' }" :aria-pressed="currentTab === 'chat'" @click="currentTab = 'chat'">ЧАТ ІЗ КЛІЄНТАМИ</button>
+      <button :class="{ active: currentTab === 'platforms' }" :aria-pressed="currentTab === 'platforms'" @click="currentTab = 'platforms'">ПЛАТФОРМИ</button>
+      <button :class="{ active: currentTab === 'customers' }" :aria-pressed="currentTab === 'customers'" @click="currentTab = 'customers'">КЛІЄНТИ</button>
     </div>
+    <AdminSupportView v-if="['repairs', 'chat'].includes(currentTab)" :key="currentTab" :mode="currentTab" embedded />
+    <PlatformManager v-if="currentTab === 'platforms'" />
+    <CustomerManager v-if="currentTab === 'customers'" />
 
     <!-- ВКЛАДКА 1: Керування товарами -->
     <div v-if="currentTab === 'manage-products'" class="tab-content">
+      <BulkPrices v-if="priceSelection.length" :ids="priceSelection" @applied="pricesApplied" @clear="priceSelection = []" />
       <Pagination :page="productPage" :total="productTotal" :busy="loadingProducts" @change="changeProductPage" />
       <div v-if="loadingProducts" class="empty-state">ЗАВАНТАЖЕННЯ СПИСКУ ТОВАРІВ...</div>
       <div v-else-if="productsList.length === 0" class="empty-state">У каталозі поки немає жодного товару.</div>
@@ -294,7 +345,7 @@ const deleteProduct = async (id) => {
         <table class="admin-table">
           <thead>
             <tr>
-              <th>ФОТО</th>
+              <th scope="col">Для зміни цін</th><th>ФОТО</th>
               <th>НАЗВА</th>
               <th>КАТЕГОРІЯ</th>
               <th>ЦІНА / ЗНИЖКА</th>
@@ -304,6 +355,9 @@ const deleteProduct = async (id) => {
           </thead>
           <tbody>
             <tr v-for="item in productsList" :key="item.id">
+              <td><input type="checkbox" v-model="priceSelection" :value="item.id"
+                :disabled="priceSelection.length >= 100 && !priceSelection.includes(item.id)"
+                :aria-label="'Обрати для зміни цін: ' + item.name"></td>
               <td class="photo-cell">
                 <img 
                   v-if="item.main_image_url" 
@@ -331,7 +385,7 @@ const deleteProduct = async (id) => {
                 </div>
               </td>
               <td>
-                <span :class="item.stock > 0 ? 'in-stock' : 'out-of-stock'">{{ item.stock }} ??.</span>
+                <span :class="item.stock > 0 ? 'in-stock' : 'out-of-stock'">{{ item.stock }}</span>
               </td>
               <td class="actions-cell">
                 <button class="btn-action edit" @click="openEditModal(item)">РЕДАГУВАТИ</button>
@@ -346,7 +400,7 @@ const deleteProduct = async (id) => {
     <!-- ВКЛАДКА 2: Додати новий товар -->
     <div v-if="currentTab === 'add-product'" class="tab-content">
       <form @submit.prevent="submitProduct" class="product-form">
-        <ProductFields v-model="form" :categories="categories" :platforms="platforms" prefix="create" />
+        <ProductFields v-model="form" :categories="categories" prefix="create" />
         <div class="images-section">
           <label>ФОТОГРАФІЇ ТОВАРУ</label>
           <div class="upload-controls">
@@ -391,6 +445,7 @@ const deleteProduct = async (id) => {
 
     <!-- ВКЛАДКА 3: Замовлення -->
     <div v-if="currentTab === 'orders'" class="tab-content">
+      <OrderStatusChart :status-revision="orderStatusRevision" />
       <Pagination :page="orderPage" :total="orderTotal" :busy="loadingOrders" @change="changeOrderPage" />
       <div v-if="loadingOrders" class="empty-state">ЗАВАНТАЖЕННЯ СПИСКУ ЗАМОВЛЕНЬ...</div>
       <div v-else-if="ordersList.length === 0" class="empty-state">Список замовлень наразі порожній.</div>
@@ -452,17 +507,24 @@ const deleteProduct = async (id) => {
     </section>
 
     <!-- Модальне вікно швидкого редагування товару -->
-    <div v-if="editingProduct" class="modal-overlay" @click.self="editingProduct = null">
-      <form class="modal-box" @submit.prevent="saveProductEdit">
+    <div v-if="editingProduct" class="modal-overlay" @click.self="!galleryDirty && closeEditModal()">
+      <div class="modal-box" role="dialog" aria-label="Редагування товару" @keydown.esc.prevent="closeEditModal">
         <h2>РЕДАГУВАННЯ ТОВАРУ #{{ editingProduct.id }}</h2>
-        
-        <ProductFields v-model="editingProduct" :categories="categories" :platforms="platforms" prefix="edit" />
-        <p v-if="errorMessage" role="alert">{{ errorMessage }}</p>
+        <form id="product-edit-form" @submit.prevent="saveProductEdit" @input="fieldsSaved = false">
+          <fieldset class="edit-fields" :disabled="savingEdit || galleryBusy">
+            <ProductFields v-model="editingProduct" :categories="categories" prefix="edit" />
+          </fieldset>
+          <p v-if="editError" role="alert">{{ editError }}</p>
+          <p v-if="fieldsSaved" role="status">Дані товару збережено.</p>
+        </form>
+        <ProductGalleryEditor :key="editingProduct.id" :product-id="editingProduct.id"
+          :images="originalProduct.images" :disabled="savingEdit" @update="updateProductPhotos"
+          @busy-change="galleryBusy = $event" @dirty-change="galleryDirty = $event" />
         <div class="modal-actions">
-          <button type="button" class="btn-cancel" @click="editingProduct = null" :disabled="savingEdit">СКАСУВАТИ</button>
-          <button type="submit" class="btn-save" :disabled="savingEdit">ЗБЕРЕГТИ ЗМІНИ</button>
+          <button type="button" class="btn-cancel" @click="closeEditModal" :disabled="savingEdit || galleryBusy">СКАСУВАТИ</button>
+          <button type="submit" form="product-edit-form" class="btn-save" :disabled="savingEdit || galleryBusy">ЗБЕРЕГТИ ДАНІ ТОВАРУ</button>
         </div>
-      </form>
+      </div>
     </div>
   </div>
 </template>
@@ -513,6 +575,7 @@ const deleteProduct = async (id) => {
 }
 
 .admin-tabs {
+  flex-wrap: wrap;
   display: flex;
   gap: 8px;
   margin-bottom: 24px;
@@ -542,6 +605,8 @@ const deleteProduct = async (id) => {
   background: #ffffff;
   border: 1px solid var(--border);
 }
+
+.table-responsive { overflow-x: auto; }
 
 .admin-table th, .admin-table td {
   padding: 12px 16px;
@@ -850,9 +915,11 @@ input:focus, select:focus, textarea:focus {
 
 .modal-box {
   background: #ffffff;
-  padding: 30px;
-  width: 100%;
+  padding: clamp(14px, 4vw, 30px);
+  width: calc(100% - 24px);
   max-width: 550px;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
   border: 2px solid var(--border-dark);
   display: flex;
   flex-direction: column;
@@ -864,8 +931,11 @@ input:focus, select:focus, textarea:focus {
   font-weight: 900;
 }
 
+.edit-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   margin-top: 10px;

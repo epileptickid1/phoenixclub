@@ -1,0 +1,17 @@
+services:
+  studio:
+    build: .
+    ports:
+      - "127.0.0.1:18101:8000"
+    environment:
+      STUDIO_DB: /data/studio.sqlite3
+    volumes:
+      - studio-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  studio-data:

@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light;
+  --paper: #f2f5f1;
+  --panel: #fff;
+  --ink: #182c27;
+  --muted: #465e55;
+  --line: #c6d3cb;
+  --accent: #13594b;
+  --wash: #e4f3ea;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 75rem; padding: 0 clamp(1rem, 4vw, 3rem) 3rem; margin: auto; }
+.masthead { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; padding: 1.25rem 0; border-bottom: 1px solid var(--line); }
+.masthead a { color: var(--ink); text-decoration: none; font-weight: 750; }
+.masthead a span { color: var(--muted); font-weight: 450; }
+.model { font-size: 0.88rem; color: var(--muted); }
+.model[data-ready=true] { padding: 0.3rem 0.7rem; color: #104830; background: var(--wash); border-radius: 4px; }
+.intro { margin: clamp(1.75rem, 4vw, 3.25rem) 0 1.5rem; }
+h1 { font-size: clamp(2.1rem, 6vw, 4rem); line-height: 1.05; margin: 0 0 0.65rem; letter-spacing: -0.055em; text-wrap: balance; }
+h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
+p, li { line-height: 1.55; }
+.intro p { color: var(--muted); margin: 0; }
+.workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr); gap: 1.15rem; align-items: start; }
+.conversation { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: clip; }
+.transcript { height: clamp(15rem, 45vh, 27rem); overflow: auto; padding: 1.2rem; display: flex; align-items: flex-start; flex-direction: column; gap: 0.8rem; }
+.start { padding: 0.35rem; }
+.start p { color: var(--muted); margin-top: 0; }
+.bubble { max-width: 100%; border-radius: 8px; padding: 0.7rem 0.9rem; background: #edf3ef; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.bubble.user { align-self: flex-end; background: var(--accent); color: white; }
+.bubble small { display: block; font-weight: 700; margin-bottom: 0.25rem; }
+.bubble.user small { color: #d5f3e5; }
+.bubble.error { color: #7e241c; background: #fae9e4; }
+.composer, .activity, .support { padding: 1rem 1.2rem; }
+.composer { border-top: 1px solid var(--line); background: #f9fbf9; }
+label { display: block; font-weight: 600; font-size: 0.94rem; }
+textarea, input { background: white; color: var(--ink); border: 1px solid #8ea599; width: 100%; border-radius: 6px; padding: 0.65rem; font: inherit; margin: 0.35rem 0 0.65rem; }
+textarea { resize: vertical; min-height: 3rem; }
+button { border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: white; padding: 0.6rem 0.8rem; font: inherit; font-weight: 650; min-height: 2.7rem; cursor: pointer; }
+button:disabled { opacity: 0.62; cursor: default; }
+button:not(:disabled):hover { filter: brightness(0.91); }
+button.secondary, button.suggestion { background: var(--wash); color: #144334; border-color: #b3cdbc; }
+.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.suggestion { margin: 0 0.35rem 0.45rem 0; }
+aside { display: grid; gap: 1rem; }
+.activity { background: var(--wash); border-top: 3px solid var(--accent); border-radius: 4px 4px 12px 12px; }
+.activity ol { margin: 0; padding-left: 1.2rem; max-height: 19rem; overflow: auto; }
+.activity li { color: #305447; font-size: 0.9rem; padding: 0.12rem 0; overflow-wrap: anywhere; }
+.activity details { margin: 0.2rem 0; }
+.activity pre { font-size: 0.77rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.4rem 0 0.65rem; }
+.support { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+summary { font-weight: 650; cursor: pointer; }
+.support p { color: var(--muted); font-size: 0.9rem; }
+.support p:empty { display: none; }
+#logout { margin-top: 0.65rem; }
+blockquote { margin: 0 0 0.8rem; border-left: 2px solid var(--accent); padding: 0.4rem 0.6rem; background: var(--wash); white-space: pre-wrap; overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid #a5481c; outline-offset: 3px; }
+[hidden] { display: none !important; }
+@media (max-width: 48rem) {
+  .workspace { grid-template-columns: 1fr; }
+  .transcript { height: 18rem; }
+}

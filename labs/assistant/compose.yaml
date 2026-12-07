@@ -1,0 +1,33 @@
+name: phoenixclub-lab-assistant
+
+services:
+  assistant:
+    build: .
+    ports:
+      - "127.0.0.1:18103:18103"
+    environment:
+      BIND_HOST: 0.0.0.0
+      SHOP_URL: http://phoenixclub-check-frontend-1
+      OLLAMA_URL: http://ollama:11434
+    networks: [default, test_shop]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:18103/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  ollama:
+    image: ollama/ollama:0.11.11
+    profiles: [model]
+    environment:
+      OLLAMA_NO_CLOUD: '1'
+      OLLAMA_NUM_PARALLEL: '1'
+    volumes:
+      - models:/root/.ollama
+
+networks:
+  test_shop:
+    name: phoenixclub-check_frontend
+    external: true
+
+volumes:
+  models:

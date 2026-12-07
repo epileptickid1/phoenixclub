@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { refreshAccount } from './account';
+import { isAdmin, refreshAdminSession } from './adminSession';
 
 const routes = [
   { path: '/checkout', component: () => import('./views/CheckoutView.vue'), meta: { requiresCustomer: true } },
@@ -55,12 +56,12 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   if (to.meta.requiresCustomer) {
-    try { if (!await refreshAccount()) return { path: '/auth', query: { next: to.path } }; }
-    catch { return { path: '/auth', query: { next: to.path, error: 'connection' } }; }
+    try { if (!await refreshAccount()) return { path: '/auth', query: { next: to.fullPath } }; }
+    catch { return { path: '/auth', query: { next: to.fullPath, error: 'connection' } }; }
   }
-  const hasToken = !!localStorage.getItem('auth_token');
-  if (to.meta.requiresAdmin && !hasToken) {
-    return '/admin/login';
+  if (to.meta.requiresAdmin) {
+    await refreshAdminSession();
+    if (!isAdmin.value) return '/admin/login';
   }
 });
 

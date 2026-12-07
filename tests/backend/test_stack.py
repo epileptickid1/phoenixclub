@@ -4,18 +4,14 @@ Run create_env.py, then Compose with --env-file .envs/test.env -p phoenixclub-ch
 These tests create shop records in that disposable database.
 """
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from uuid import uuid4
 import io
 
 import httpx
 import pytest
-from dotenv import dotenv_values
 from PIL import Image
 from test_accounts import customer
 
-ROOT = Path(__file__).resolve().parents[2]
-CONFIG = dotenv_values(ROOT / '.envs' / 'test.env')
 BASE = 'http://127.0.0.1:18080/api'
 ORDER_COOKIES = {}
 ORDER_HEADERS = {}
@@ -30,16 +26,6 @@ def checkout_account():
         ORDER_HEADERS = {'X-CSRF-Token': client.headers['X-CSRF-Token']}
         OPTIONS_REVISION = client.get('/checkout/options').json()['revision']
         yield
-
-
-@pytest.fixture(scope='module')
-def admin():
-    with httpx.Client(base_url=BASE, timeout=30) as client:
-        response = client.post('/auth/login', json={
-            'username': CONFIG['ADMIN_USERNAME'], 'password': CONFIG['TEST_ADMIN_PASSWORD']})
-        assert response.status_code == 200, response.text
-        client.headers['Authorization'] = 'Bearer ' + response.json()['access_token']
-        yield client
 
 
 def product(admin, stock=1, price='12.50', **extra):
@@ -66,8 +52,8 @@ def test_health_auth_and_proxy(admin):
     assert admin.get('/health').json() == {'status': 'ok'}
     assert httpx.get(BASE + '/admin/orders').status_code == 401
     assert httpx.delete(BASE + '/admin/products/1').status_code == 401
-    response = httpx.get('http://127.0.0.1:18080/product/123')
-    assert response.status_code == 200 and '<div id="app">' in response.text
+    response = httpx.get('http://127.0.0.1:18080/product/not-available')
+    assert response.status_code == 404 and 'Товар не знайдено' in response.text
     assert response.headers['x-content-type-options'] == 'nosniff'
     assert admin.get('/categories', headers={'Origin': 'https://untrusted.example'}).headers.get('access-control-allow-origin') is None
 
@@ -225,3 +211,42 @@ def test_category_management_and_complete_product_fields(admin):
         if item: assert admin.delete(f'/admin/products/{item}').status_code == 200
         assert admin.delete(f'/categories/{category}').status_code == 204
     assert not any(c['id'] == category for c in admin.get('/categories').json())
+
+
+def test_order_status_summary_counts_all_orders_for_staff(admin):
+    endpoint = '/admin/order-status-summary'
+    assert httpx.get(BASE + endpoint, timeout=30).status_code == 401
+    assert httpx.get(BASE + endpoint, cookies=ORDER_COOKIES, headers=ORDER_HEADERS, timeout=30).status_code == 401
+
+    before = admin.get(endpoint)
+    assert before.status_code == 200, before.text
+    baseline = before.json()
+    expected = {row['status']: row['count'] for row in baseline['by_status']}
+    assert set(expected) == {'новий', 'підтверджено', 'відправлено', 'виконано', 'скасовано'}
+    assert sum(expected.values()) == baseline['total']
+
+    # Make the result span more than the default page, even on a clean stack.
+    added = max(2, 21 - baseline['total'])
+    item = product(admin, stock=added * 2)
+    order_ids = []
+    for _ in range(added):
+        created = order(payload(item, quantity=2))
+        assert created.status_code == 200, created.text
+        order_ids.append(created.json()['order_id'])
+    for order_id, new_status in zip(order_ids, ['підтверджено', 'скасовано']):
+        response = admin.put(f'/admin/orders/{order_id}/status', json={'status': new_status})
+        assert response.status_code == 200, response.text
+        assert admin.get(f'/admin/orders/{order_id}').json()['payment_status'] == 'unpaid'
+        expected[new_status] += 1
+    expected['новий'] += added - 2
+
+    summary = admin.get(endpoint)
+    assert summary.status_code == 200, summary.text
+    assert summary.headers['cache-control'] == 'no-store'
+    assert summary.json() == {
+        'total': baseline['total'] + added,
+        'by_status': [{'status': status, 'count': count} for status, count in expected.items()],
+    }
+    first_page = admin.get('/admin/orders')
+    assert first_page.status_code == 200, first_page.text
+    assert summary.json()['total'] == int(first_page.headers['x-total-count']) > len(first_page.json())

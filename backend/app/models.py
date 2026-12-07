@@ -26,11 +26,27 @@ class Base(DeclarativeBase):
     pass
 
 
+class StaffSession(Base):
+    __tablename__ = 'staff_sessions'
+    token_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class Account(SQLAlchemyBaseUserTableUUID, Base):
     __tablename__ = 'accounts'
     first_name: Mapped[str] = mapped_column(String(100), default='', server_default='')
     last_name: Mapped[str] = mapped_column(String(100), default='', server_default='')
     phone: Mapped[str] = mapped_column(String(20), default='', server_default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AccountAdminEvent(Base):
+    __tablename__ = 'account_admin_events'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('accounts.id'), index=True)
+    actor: Mapped[str] = mapped_column(String(150))
+    active: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

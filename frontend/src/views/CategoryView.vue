@@ -1,11 +1,14 @@
 <script setup>
-import { ref, watch, onMounted, computed } from 'vue';
-import { useRoute } from 'vue-router';
+import { ref, watch, reactive, computed } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import api from '../api';
 import Pagination from '../components/Pagination.vue';
 import { addToCart, cartNotice } from '../cart';
+import { platforms, platformsError, loadPlatforms } from '../catalog';
+import { accountError } from '../account';
 
 const route = useRoute();
+const router = useRouter();
 const props = defineProps({
   slug: {
     type: String,
@@ -17,7 +20,10 @@ const categories = ref([]);
 const products = ref([]);
 const loading = ref(true);
 const addedIds = ref(new Set());
-const page = ref(1);
+const page = computed(() => Math.min(1000000, Math.max(1, Number.parseInt(route.query.page, 10) || 1)));
+const filters = reactive({ platform_id: '', min_price: '', max_price: '', is_used: '', in_stock: '' });
+const filterError = ref('');
+const hasFilters = computed(() => Object.keys(filters).some(key => route.query[key] !== undefined));
 const total = ref(0);
 const error = ref('');
 let requestId = 0;
@@ -62,9 +68,10 @@ const fetchCategoryProducts = async () => {
     const cat = currentCategory.value;
     if (!cat && !route.query.q && props.slug !== 'all') { products.value = []; total.value = 0; error.value = 'Категорію не знайдено'; return; }
     const params = new URLSearchParams();
-    if (cat?.id && !route.query.q) params.append('category_id', cat.id);
+    if (cat?.id) params.append('category_id', cat.id);
     params.append('page', page.value);
     if (route.query.q) params.append('q', route.query.q);
+    for (const key of Object.keys(filters)) if (route.query[key] !== undefined) params.append(key, route.query[key]);
     const qs = params.toString();
     const url = qs ? `/products?${qs}` : '/products';
     const res = await api.get(url);
@@ -72,7 +79,7 @@ const fetchCategoryProducts = async () => {
     products.value = res.data;
     total.value = Number(res.headers['x-total-count']);
   } catch (err) {
-    if (currentRequest === requestId) error.value = 'Не вдалося завантажити товари';
+    if (currentRequest === requestId) error.value = accountError(err);
   } finally {
     if (currentRequest === requestId) loading.value = false;
   }
@@ -86,18 +93,36 @@ const handleAddToCart = (product) => {
   }, 1500);
 };
 
-const changePage = (value) => { page.value = value; fetchCategoryProducts(); };
+const changePage = (value) => router.push({ query: { ...route.query, page: value } });
+function applyFilters() {
+  filterError.value = '';
+  if (filters.min_price !== '' && filters.max_price !== '' && Number(filters.min_price) > Number(filters.max_price)) {
+    filterError.value = 'Мінімальна ціна не може перевищувати максимальну'; return;
+  }
+  const query = { ...route.query };
+  delete query.page;
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== '') query[key] = value;
+    else delete query[key];
+  }
+  router.push({ query });
+}
+function clearFilters() {
+  const query = { ...route.query };
+  for (const key of ['page', ...Object.keys(filters)]) delete query[key];
+  for (const key of Object.keys(filters)) filters[key] = '';
+  filterError.value = '';
+  router.push({ query });
+}
 
-watch(() => [props.slug, route.query.q], async () => {
-  page.value = 1;
-  await fetchCategories();
-  fetchCategoryProducts();
-});
-
-onMounted(async () => {
-  await fetchCategories();
-  fetchCategoryProducts();
-});
+watch(() => route.fullPath, async (_, __, onCleanup) => {
+  let stale = false;
+  onCleanup(() => { stale = true; requestId++; });
+  for (const key of Object.keys(filters)) filters[key] = typeof route.query[key] === 'string' ? route.query[key] : '';
+  filterError.value = '';
+  await Promise.all([fetchCategories(), loadPlatforms()]);
+  if (!stale) fetchCategoryProducts();
+}, { immediate: true });
 </script>
 
 <template>
@@ -111,11 +136,27 @@ onMounted(async () => {
       <h1 class="page-title">{{ pageTitle }}</h1>
     </div>
 
+    <div class="catalog-layout">
+    <aside class="catalog-filters" aria-label="Фільтри товарів">
+      <h2>Фільтри</h2>
+      <form @submit.prevent="applyFilters">
+        <label>Платформа<select v-model="filters.platform_id"><option value="">Усі платформи</option><option v-for="platform in platforms" :key="platform.id" :value="String(platform.id)">{{ platform.name }}</option></select></label>
+        <p v-if="platformsError" role="alert">{{ platformsError }}</p>
+        <fieldset><legend>Ціна, ₴</legend><label>Від<input v-model="filters.min_price" type="number" min="0" max="99999999.99" step="0.01" /></label><label>До<input v-model="filters.max_price" type="number" min="0" max="99999999.99" step="0.01" /></label></fieldset>
+        <label>Стан<select v-model="filters.is_used"><option value="">Будь-який</option><option value="false">Новий</option><option value="true">Вживаний</option></select></label>
+        <label>Наявність<select v-model="filters.in_stock"><option value="">Усі товари</option><option value="true">В наявності</option><option value="false">Немає в наявності</option></select></label>
+        <p v-if="filterError" role="alert">{{ filterError }}</p>
+        <button type="submit" class="apply-filters" :disabled="loading">Застосувати фільтри</button>
+        <button type="button" @click="clearFilters">Скинути фільтри</button>
+      </form>
+    </aside>
+    <div class="catalog-results" :aria-busy="loading">
     <p v-if="cartNotice" role="status">{{ cartNotice }}</p>
+    <p v-if="!loading && !error" class="result-count" role="status">Знайдено товарів: {{ total }}</p>
     <div v-if="loading" class="state-message">ЗАВАНТАЖЕННЯ ДАНИХ...</div>
     <div v-else-if="error" role="alert" class="state-message">{{ error }}</div>
     <div v-else-if="products.length === 0" class="state-message">
-      У ЦІЙ КАТЕГОРІЇ НАРАЗІ НЕМАЄ ТОВАРІВ.
+      {{ hasFilters ? 'За обраними фільтрами товарів немає. Спробуйте змінити умови.' : 'У цій категорії наразі немає товарів.' }}
     </div>
 
     <div v-else class="products-grid">
@@ -174,10 +215,30 @@ onMounted(async () => {
       </div>
     </div>
     <Pagination :page="page" :total="total" :busy="loading" @change="changePage" />
+    </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.catalog-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; }
+.catalog-results { min-width: 0; }
+.catalog-filters { background: #fff; border: 1px solid var(--border); padding: 18px; }
+.catalog-filters h2 { font-size: 1.15rem; margin-bottom: 18px; }
+.catalog-filters form, .catalog-filters label { display: grid; gap: 8px; }
+.catalog-filters form { gap: 18px; }
+.catalog-filters label { font-size: .85rem; font-weight: 700; }
+.catalog-filters input, .catalog-filters select, .catalog-filters button { min-width: 0; width: 100%; min-height: 44px; padding: 8px; font: inherit; border: 1px solid #76767f; background: white; }
+.catalog-filters fieldset { min-width: 0; border: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.catalog-filters legend { margin-bottom: 10px; font-weight: 700; }
+.catalog-filters button { cursor: pointer; }
+.catalog-filters .apply-filters { background: #222229; color: white; }
+.catalog-filters button:disabled { opacity: .6; cursor: wait; }
+.catalog-filters [role=alert] { color: #a02121; }
+.catalog-filters :focus-visible { outline: 3px solid #156cc4; outline-offset: 2px; }
+.result-count { margin-bottom: 16px; }
+@media (max-width: 760px) { .catalog-layout { grid-template-columns: 1fr; } .catalog-filters form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .catalog-filters form { grid-template-columns: 1fr; } }
 .header-section {
   margin-bottom: 24px;
   border-bottom: 1px solid var(--border);

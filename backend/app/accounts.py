@@ -26,20 +26,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import SECRET_KEY
+from app.config import ALLOWED_ORIGINS, CSRF_COOKIE, CUSTOMER_COOKIE, PUBLIC_URL, SECURE_COOKIES
 from app.database import get_db
 from app.models import Account, AccountIdentity, AccountSession
+from app.origins import normalize_origin
 from app.rate_limits import limiter
 
-PUBLIC_URL = os.getenv('PUBLIC_BASE_URL', 'http://localhost:8080').rstrip('/')
-SECURE = PUBLIC_URL.startswith('https://')
-COOKIE = 'phoenix_customer'
 SESSION_SECONDS = 60 * 60 * 24 * 7
+CSRF_ERROR = 'Refresh the page and try again (CSRF)'
 csrf_signer = URLSafeTimedSerializer(SECRET_KEY, salt='customer-csrf')
 Db = Annotated[AsyncSession, Depends(get_db)]
 
 
 def safe_return(value: str | None) -> str:
-    return value if value in ('/checkout', '/account', '/repairs') else '/account'
+    return value if value in ('/checkout', '/account', '/account?section=chat', '/repairs') else '/account'
 
 
 @limiter.limit(os.getenv('ACCOUNT_RATE_LIMIT', '20/minute'))
@@ -51,17 +51,17 @@ async def require_csrf(request: Request):
     if request.method in ('GET', 'HEAD', 'OPTIONS'):
         return
     origin = request.headers.get('origin')
-    allowed = {PUBLIC_URL, *os.getenv('ALLOWED_ORIGINS', '').split(',')}
-    if origin and origin not in allowed:
-        raise HTTPException(403, 'Untrusted origin')
-    cookie = request.cookies.get('phoenix_csrf', '')
+    if origin and normalize_origin(origin) not in ALLOWED_ORIGINS:
+        raise HTTPException(403, {'code': 'ORIGIN_NOT_ALLOWED',
+                            'message': 'Адреса сайту не дозволена. Відкрийте офіційну адресу магазину або повідомте адміністратора.'})
+    cookie = request.cookies.get(CSRF_COOKIE, '')
     header = request.headers.get('x-csrf-token', '')
-    if not cookie or not hmac.compare_digest(cookie, header):
-        raise HTTPException(403, 'Refresh the page and try again (CSRF)')
+    if not cookie or not hmac.compare_digest(cookie.encode(), header.encode()):
+        raise HTTPException(403, CSRF_ERROR)
     try:
         csrf_signer.loads(cookie, max_age=SESSION_SECONDS)
     except BadSignature:
-        raise HTTPException(403, 'Refresh the page and try again (CSRF)')
+        raise HTTPException(403, CSRF_ERROR)
 
 
 class AccountCreate(schemas.BaseUserCreate):
@@ -152,8 +152,8 @@ def get_strategy(db: Db):
     return HashedSessionStrategy(SQLAlchemyAccessTokenDatabase(db, AccountSession), SESSION_SECONDS)
 
 
-transport = CookieTransport(cookie_name=COOKIE, cookie_max_age=SESSION_SECONDS,
-                            cookie_secure=SECURE, cookie_httponly=True, cookie_samesite='lax')
+transport = CookieTransport(cookie_name=CUSTOMER_COOKIE, cookie_max_age=SESSION_SECONDS,
+                            cookie_secure=SECURE_COOKIES, cookie_httponly=True, cookie_samesite='lax')
 customer_backend = AuthenticationBackend(name='customer', transport=transport, get_strategy=get_strategy)
 users = FastAPIUsers[Account, UUID](get_manager, [customer_backend])
 current_account = users.current_user(active=True)
@@ -173,11 +173,16 @@ router.include_router(users.get_verify_router(AccountRead), dependencies=[Depend
 
 
 @router.get('/csrf')
-async def csrf(response: Response):
-    token = csrf_signer.dumps(secrets.token_urlsafe(32))
-    response.set_cookie('phoenix_csrf', token, max_age=SESSION_SECONDS, secure=SECURE, httponly=False, samesite='lax')
+async def csrf(request: Request, response: Response):
+    token = request.cookies.get(CSRF_COOKIE, '')
+    try:
+        csrf_signer.loads(token, max_age=SESSION_SECONDS)
+    except BadSignature:
+        token = csrf_signer.dumps(secrets.token_urlsafe(32))
+        response.set_cookie(CSRF_COOKIE, token, max_age=SESSION_SECONDS, secure=SECURE_COOKIES,
+                            httponly=False, samesite='lax')
     response.headers['Cache-Control'] = 'no-store'
-    return {'csrf_token': token}
+    return {'csrf_cookie': CSRF_COOKIE, 'csrf_token': token}
 
 
 @router.get('/me', response_model=AccountRead)
@@ -202,7 +207,7 @@ for provider, metadata in (
     ('apple', 'https://appleid.apple.com/.well-known/openid-configuration'),
 ):
     prefix = provider.upper()
-    if os.getenv(f'{prefix}_CLIENT_ID') and os.getenv(f'{prefix}_CLIENT_SECRET') and (provider != 'apple' or SECURE):
+    if os.getenv(f'{prefix}_CLIENT_ID') and os.getenv(f'{prefix}_CLIENT_SECRET') and (provider != 'apple' or SECURE_COOKIES):
         oauth.register(provider, client_id=os.environ[f'{prefix}_CLIENT_ID'],
                        client_secret=os.environ[f'{prefix}_CLIENT_SECRET'], server_metadata_url=metadata,
                        client_kwargs={'scope': 'openid email profile' if provider == 'google' else 'openid email name',
