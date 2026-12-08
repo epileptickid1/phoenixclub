@@ -2,8 +2,10 @@
 
 Інтернет-магазин ігрових консолей, ігор та аксесуарів із сервісом ремонту. Вітрина працює на Vue 3, API — на FastAPI, дані зберігаються в PostgreSQL. Сайт, API та базу запускає Docker Compose.
 
+[Відкрити магазин на Azure](https://phoenixclub-lab.swedencentral.cloudapp.azure.com/) · [Перевірити стан API](https://phoenixclub-lab.swedencentral.cloudapp.azure.com/api/health)
+
 - **Покупець** може фільтрувати каталог, змінювати кількість товарів у кошику, увійти до кабінету, переглядати замовлення, писати магазину та стежити за ремонтом.
-- **Адміністратор** керує товарами, фото, категоріями, платформами й цінами. У панелі видно замовлення та заявки. Працівник може надіслати кошторис, змінити статус із записом в історії та відповісти покупцеві.
+- **Адміністратор** керує товарами, фото, категоріями, платформами й цінами. У панелі можна відкрити деталі замовлення чи заявки, переглянути історію клієнта, надіслати кошторис і відповісти в чаті. Журнал аудиту фіксує вибрані дії працівників.
 - **Замовлення.** Сервер перевіряє ціни й залишки та захищає від дублювання замовлення під час повторного запиту. На тестовому стенді доставка й оплата доступні через навчальні налаштування. Для магазину потрібні погоджені тарифи та платіжний сервіс.
 
 ## Локальний запуск
@@ -23,18 +25,24 @@ docker compose --env-file .envs/app.env up --build -d --wait
 - [Тестовий стенд і команди перевірки](.github/workflows/verify.yml) · [Схема PostgreSQL](database/postgresql/current_schema.sql)
 - [Спільний редактор](labs/studio/README.md) · [Публічні API](labs/public-apis/README.md) · [Пошук і локальні інтеграції](labs/integrations/README.md) · [Асистент і MCP](labs/assistant/README.md) · [Web3](labs/web3/README.md)
 
+## Розгортання та перевірки
+
+GitHub Actions збирає вітрину, запускає тести API та браузерні сценарії на окремому стенді й перевіряє міграції PostgreSQL. Пуш у `main` запускає розгортання на Linux VM в Azure після успішних перевірок. GitHub входить в Azure через OIDC і передає хеш перевіреного коміту через VM Run Command. Скрипт створює резервну копію бази й фотографій, виконує міграції та запускає нову версію. Workflow перевіряє `/api/health` за публічною HTTPS-адресою.
+
+[Workflow](.github/workflows/verify.yml) · [Скрипт оновлення](scripts/deploy-azure.sh) · [Успішне автоматичне розгортання](https://github.com/epileptickid1/phoenixclub/actions/runs/48187118456)
+
 ## Завдання курсу
 
 | Завдання | Реалізація | Код |
 | --- | --- | --- |
 | C1 · MVC | Пов’язані моделі товару, фото, категорії й платформи. CRUD в API, сторінки Vue та серверна картка товару. | [Моделі](backend/app/models.py), [маршрути](backend/app/main.py), [картка](backend/app/product_pages.py) |
-| C2 · Cloud | Підготовлено Docker Compose для локального запуску. Публічний хостинг ще потрібно налаштувати. | [Compose](docker-compose.yml) |
-| C3 · CI/CD | GitHub Actions збирає застосунок і запускає перевірки. Автоматичне розгортання в хмарі очікує хостингу. | [Workflow](.github/workflows/verify.yml) |
+| C2 · Cloud | Магазин працює на Linux VM в Azure. Вітрина та API доступні через HTTPS. | [Сайт](https://phoenixclub-lab.swedencentral.cloudapp.azure.com/), [Compose](docker-compose.yml) |
+| C3 · CI/CD | Успішні перевірки після пушу в `main` запускають розгортання цього коміту на Azure через OIDC і VM Run Command. | [Workflow](.github/workflows/verify.yml), [деплой](scripts/deploy-azure.sh) |
 | C4 · Docker | Окремі сервіси PostgreSQL, міграцій, API та Nginx. | [Compose](docker-compose.yml) |
 | C5 · REST API | JSON CRUD для категорій і платформ. Створення товару з фото використовує multipart. Є Swagger і сценарій CRUD. | [API](backend/app/main.py), [демо](scripts/demo_categories.py) |
 | QA1 · Тести API | Pytest перевіряє HTTP-запити до окремого стенда з PostgreSQL. | [Тести API](tests/backend) |
 | C6 · Bootstrap | Сторінка товару з Bootstrap Grid, фото, ціною, описом і закріпленою кнопкою чату. | [HTML картки](backend/app/product_pages.py), [Vue](frontend/src/views/ProductDetailView.vue) |
-| C7 · SEO | Серверні метадані, canonical, JSON-LD, sitemap і 404. Для зовнішнього аудиту потрібен публічний URL. | [HTML та sitemap](backend/app/product_pages.py), [тести](tests/backend/test_product_pages.py) |
+| C7 · SEO | Серверні метадані, canonical, JSON-LD, sitemap і 404. Зовнішній аудит публічного сайту ще попереду. | [Sitemap](https://phoenixclub-lab.swedencentral.cloudapp.azure.com/sitemap.xml), [HTML](backend/app/product_pages.py), [тести](tests/backend/test_product_pages.py) |
 | QA2 · E2E | Playwright перевіряє вітрину, кошик, доступ у кабінет, ремонт і дії адміністратора. | [Сценарії](tests/browser) |
 | B1 · Пагінація API | Каталог приймає `skip` і `limit` та повертає `nextLink` зі збереженням фільтрів. | [Маршрут](backend/app/main.py), [тести](tests/backend/test_catalog.py) |
 | C8 · Зовнішній API | Демо отримує пропозиції CheapShark та фільтрує їх за назвою і ціною. | [API](labs/public-apis/app.py), [сторінка](labs/public-apis/index.html) |
@@ -53,9 +61,9 @@ docker compose --env-file .envs/app.env up --build -d --wait
 | C15 · Browser File API | Попередній перегляд локальних фото через `File` і `URL.createObjectURL`. | [Галерея](frontend/src/components/ProductGalleryEditor.vue) |
 | C16 · Автентифікація | Вхід через email і пароль. OAuth для Google та Apple потребує облікових даних провайдерів. | [Покупці](backend/app/accounts.py), [сесії працівників](backend/app/staff_sessions.py) |
 | F4 · MSAL.js | Для Microsoft Graph потрібні реєстрація застосунку та інтеграція MSAL. | — |
-| B5 · Ізоляція організацій | Studio перевіряє членство в кімнаті на сервері. Демо використовує локальні профілі. | [Серверне сховище](labs/studio/server/store.py) |
-| B6 · Feature flags | План Basic/Premium визначає доступ до спільної дошки в Studio. | [Перевірка плану](labs/studio/server/store.py) |
-| QA3 · Тести доступу | Перевіряються CSRF, відгук сесій, ролі й належність записів покупцеві. | [Покупці](tests/backend/test_accounts.py), [працівники](tests/backend/test_staff_sessions.py), [заявки](tests/backend/test_support.py) |
+| B5 · Ізоляція організацій | Studio перевіряє членство в кімнаті на сервері. Демо використовує локальні профілі. Інтеграція з OAuth магазину залишається відкритою. | [Серверне сховище](labs/studio/server/store.py) |
+| B6 · Feature flags | План Basic/Premium визначає доступ до спільної дошки в Studio. Плани реалізовані для демонстраційних профілів. | [Перевірка плану](labs/studio/server/store.py) |
+| QA3 · Тести доступу | Перевіряються CSRF, відкликання сесій, ролі й належність записів покупцеві. | [Покупці](tests/backend/test_accounts.py), [працівники](tests/backend/test_staff_sessions.py), [заявки](tests/backend/test_support.py) |
 | F5 · SPA | Існуюча вітрина Vue використовує Vue Router і JSON API. | [Маршрути](frontend/src/router.js), [API-клієнт](frontend/src/api.js) |
 | B7 · Serverless | Функція розраховує суму за ціною та залишком. Перевірена в локальному AWS Lambda Runtime Interface Emulator. | [Функція](labs/integrations/lambda/handler.py) |
 | C17 · Власний проєкт | Код магазину та демонстрацій у цьому репозиторії. Критерій завдання оцінює викладач. | [Магазин](frontend/src), [демо](labs) |
