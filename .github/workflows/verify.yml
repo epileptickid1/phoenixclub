@@ -1,5 +1,8 @@
 name: Verify application
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -30,3 +33,50 @@ jobs:
         run: docker compose --env-file .envs/test.env -p phoenixclub-check logs --tail=150
       - if: always()
         run: docker compose --env-file .envs/test.env -p phoenixclub-check down
+
+  deploy:
+    name: Deploy to Azure
+    needs: verify
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.AZURE_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: azure
+      url: ${{ vars.AZURE_PUBLIC_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Sign in to Azure
+        uses: azure/login@f5d393ae46f8fde4be8b75f32e3fc50e654ad0ca # v3.0.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Update the VM and verify the public site
+        shell: bash
+        env:
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          VM_NAME: ${{ vars.AZURE_VM_NAME }}
+          APP_DIR: ${{ vars.AZURE_APP_DIR }}
+          PUBLIC_URL: ${{ vars.AZURE_PUBLIC_URL }}
+        run: |
+          : "${RESOURCE_GROUP:?Set AZURE_RESOURCE_GROUP}" "${VM_NAME:?Set AZURE_VM_NAME}"
+          [[ "$APP_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo 'Set AZURE_APP_DIR to the absolute checkout path.' >&2; exit 1; }
+          [[ "$PUBLIC_URL" == https://* ]] || { echo 'Set AZURE_PUBLIC_URL to the public HTTPS address.' >&2; exit 1; }
+          result=$(az vm run-command invoke --resource-group "$RESOURCE_GROUP" --name "$VM_NAME" \
+            --command-id RunShellScript --scripts @scripts/deploy-azure.sh \
+            --parameters "$GITHUB_SHA" "$APP_DIR" --output json | jq -r '.value[]?.message')
+          printf '%s\n' "$result"
+          if grep -Fxq "PHOENIXCLUB_SUPERSEDED $GITHUB_SHA" <<< "$result"; then
+            exit 0
+          fi
+          grep -Fxq "PHOENIXCLUB_DEPLOYED $GITHUB_SHA" <<< "$result" || { echo 'The VM did not confirm deployment.' >&2; exit 1; }
+          curl --fail --silent --show-error --max-time 15 --retry 5 --retry-all-errors \
+            "${PUBLIC_URL%/}/api/health" | jq -e '.status == "ok"'
