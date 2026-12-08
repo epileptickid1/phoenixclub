@@ -42,10 +42,12 @@ def test_catalog_audit_distinguishes_changes_from_retries_and_rejections(admin):
     edit_gallery(admin, item + '/images', current).raise_for_status()
     admin.delete(item).raise_for_status()
 
-    gallery = audit(admin, resource='gallery', search=str(ident))
+    gallery = audit(admin, resource='gallery', search=original['name'])
     assert [row['changes']['photos'] for row in gallery] == [[[photo_id], []], [[], [photo_id]]]
-    events = audit(admin, resource='product', search=str(ident))
+    assert {row['resource_id'] for row in gallery} == {str(ident)}
+    events = audit(admin, resource='product', search=original['name'])
     assert [row['action'] for row in events] == ['deleted', 'updated', 'published']
+    assert {row['resource_id'] for row in events} == {str(ident)}
     assert events[1]['changes']['price'] == [str(original['price']), '45.50']
 
 
