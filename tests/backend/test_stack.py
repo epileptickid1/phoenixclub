@@ -226,19 +226,19 @@ def test_order_status_summary_counts_all_orders_for_staff(admin):
     assert sum(expected.values()) == baseline['total']
 
     # Make the result span more than the default page, even on a clean stack.
-    added = max(2, 21 - baseline['total'])
+    added = max(3, 21 - baseline['total'])
     item = product(admin, stock=added * 2)
     order_ids = []
     for _ in range(added):
         created = order(payload(item, quantity=2))
         assert created.status_code == 200, created.text
         order_ids.append(created.json()['order_id'])
-    for order_id, new_status in zip(order_ids, ['підтверджено', 'скасовано']):
+    for order_id, new_status in zip(order_ids, ['підтверджено', 'підтверджено', 'скасовано']):
         response = admin.put(f'/admin/orders/{order_id}/status', json={'status': new_status})
         assert response.status_code == 200, response.text
         assert admin.get(f'/admin/orders/{order_id}').json()['payment_status'] == 'unpaid'
         expected[new_status] += 1
-    expected['новий'] += added - 2
+    expected['новий'] += added - 3
 
     summary = admin.get(endpoint)
     assert summary.status_code == 200, summary.text
@@ -250,3 +250,56 @@ def test_order_status_summary_counts_all_orders_for_staff(admin):
     first_page = admin.get('/admin/orders')
     assert first_page.status_code == 200, first_page.text
     assert summary.json()['total'] == int(first_page.headers['x-total-count']) > len(first_page.json())
+
+    # A newer cancelled order must not displace confirmed orders from the filtered pages.
+    for page, order_id in enumerate(reversed(order_ids[:2]), start=1):
+        filtered = admin.get('/admin/orders', params={'page': page, 'page_size': 1, 'status': 'підтверджено'})
+        assert filtered.status_code == 200, filtered.text
+        assert int(filtered.headers['x-total-count']) == expected['підтверджено']
+        assert [(row['id'], row['status']) for row in filtered.json()] == [(order_id, 'підтверджено')]
+
+
+def test_admin_order_search_finds_older_orders_by_each_field(admin):
+    endpoint = '/admin/orders/search'
+    item = product(admin, stock=2)
+    contact_email = f'recipient_{uuid4().hex}@example.com'
+    contact_digits = f'{uuid4().int % 10**9:09d}'
+    profile_digits = f'{uuid4().int % 10**9:09d}'
+    with customer() as buyer:
+        profile_email = buyer.get('/account/me').json()['email']
+        profile_phone = f'+380 ({profile_digits[:2]}) {profile_digits[2:]}'
+        assert buyer.patch('/account/me', json={
+            'first_name': 'Олена', 'last_name': 'Тест', 'phone': profile_phone,
+        }).status_code == 200
+        assert buyer.post(endpoint, json={'email': contact_email}).status_code == 401
+        created = buyer.post('/orders', headers={'Idempotency-Key': str(uuid4())}, json={
+            **payload(item), 'phone': '+380' + contact_digits, 'email': contact_email,
+        })
+        assert created.status_code == 200, created.text
+        target_id = created.json()['order_id']
+
+    newer = order(payload(item))
+    assert newer.status_code == 200, newer.text
+    first = admin.get('/admin/orders', params={'page_size': 1}).json()[0]
+    second = admin.get('/admin/orders', params={'page': 2, 'page_size': 1}).json()[0]
+    assert first['id'] == newer.json()['order_id']
+    assert second['id'] == target_id
+
+    for filters in (
+        {'order_id': target_id},
+        {'created_from': second['created_at'], 'created_before': first['created_at']},
+        {'phone': f'({contact_digits[:2]}) {contact_digits[2:]}'},
+        {'phone': profile_digits},
+        {'email': contact_email.upper()},
+        {'email': profile_email},
+    ):
+        result = admin.post(endpoint, json={'page_size': 1, **filters})
+        assert result.status_code == 200, result.text
+        assert result.headers['x-total-count'] == '1'
+        assert [row['id'] for row in result.json()] == [target_id]
+
+    for filters in ({'status': 'відправлено'}, {'email': '%'}):
+        empty = admin.post(endpoint, json={'order_id': target_id, **filters})
+        assert empty.status_code == 200, empty.text
+        assert empty.headers['x-total-count'] == '0'
+        assert empty.json() == []

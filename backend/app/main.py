@@ -1,6 +1,7 @@
 import os
 import logging
 import mimetypes
+import re
 from contextlib import asynccontextmanager
 from typing import Annotated
 from urllib.parse import urlencode
@@ -28,23 +29,26 @@ from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
 from app.config import ALLOWED_ORIGINS, OAUTH_COOKIE, PROJECT_DIR, SECURE_COOKIES
 from app.directories import directories
-from app.bulk_prices import router as bulk_price_router
 
 from app.auth import validate_auth_config
 from app.staff_sessions import get_current_admin, router as staff_router
+from app.admin_audit import router as admin_audit_router
 from app.admin_order_statistics import router as admin_order_statistics_router
+from app.audit import field_changes, record_staff_event
 from app.catalog_products import PRODUCT_ID_LIMIT, build_product_response, load_product
 from app.database import get_db, engine
-from app.orders import checkout, change_status, display_status
+from app.orders import LEGACY_STATUSES, checkout, change_status, display_status
 from app.product_gallery import router as product_gallery_router
 from app.uploads import (MAX_PRODUCT_IMAGES, STATIC_DIR, UPLOAD_DIR, prepare_images,
                          remove_unreferenced_uploads, write_upload)
-from app.models import Category, Order, OrderItem, Platform, Product, ProductImage
+from app.models import Account, Category, Customer, Order, OrderItem, Platform, Product, ProductImage
 from app.schemas import (
     AdminOrderResponse,
+    AdminOrderSearch,
     CategoryCreate,
     CategoryResponse,
     CheckoutRequest,
+    OrderStatus,
     OrderStatusUpdate,
     PlatformCreate,
     PlatformResponse,
@@ -95,7 +99,6 @@ app.add_middleware(SessionMiddleware, secret_key=os.environ['JWT_SECRET_KEY'],
                    same_site='none' if SECURE_COOKIES else 'lax', https_only=SECURE_COOKIES)
 app.include_router(account_router)
 app.include_router(staff_router)
-app.include_router(bulk_price_router)
 app.include_router(product_gallery_router)
 app.include_router(oauth_router)
 from app.support import router as support_router
@@ -106,6 +109,7 @@ from app.customer_orders import router as customer_orders_router
 app.include_router(customer_orders_router)
 from app.customer_admin import router as customer_admin_router
 app.include_router(customer_admin_router)
+app.include_router(admin_audit_router)
 app.include_router(admin_order_statistics_router)
 from app.product_pages import router as product_pages_router, product_url
 app.include_router(product_pages_router)
@@ -164,10 +168,12 @@ async def get_categories(response: Response, db: AsyncSession = Depends(get_db))
 async def create_category(
     category: CategoryCreate,
     db: AsyncSession = Depends(get_db),
-    _: str = Depends(get_current_admin),
+    admin: str = Depends(get_current_admin),
 ):
     new_category = Category(name=category.name)
     db.add(new_category)
+    await db.flush()
+    record_staff_event(db, admin, 'published', 'category', new_category.id, resource_label=new_category.name)
     await db.commit()
     directories.invalidate(Category)
     await db.refresh(new_category)
@@ -182,11 +188,14 @@ async def admin_session(admin: Annotated[str, Depends(get_current_admin)]):
 @app.put('/api/categories/{category_id}', response_model=CategoryResponse)
 async def update_category(category_id: int, payload: CategoryCreate,
                           db: Annotated[AsyncSession, Depends(get_db)],
-                          _: Annotated[str, Depends(get_current_admin)]):
+                          admin: Annotated[str, Depends(get_current_admin)]):
     category = await db.scalar(select(Category).where(Category.id == category_id).with_for_update())
     if category is None:
         raise HTTPException(404, 'Категорію не знайдено')
-    category.name = payload.name
+    if category.name != payload.name:
+        record_staff_event(db, admin, 'updated', 'category', category.id, resource_label=payload.name,
+                           changes={'name': [category.name, payload.name]})
+        category.name = payload.name
     await db.commit()
     directories.invalidate(Category)
     await db.refresh(category)
@@ -195,12 +204,13 @@ async def update_category(category_id: int, payload: CategoryCreate,
 
 @app.delete('/api/categories/{category_id}', status_code=204)
 async def delete_category(category_id: int, db: Annotated[AsyncSession, Depends(get_db)],
-                          _: Annotated[str, Depends(get_current_admin)]):
+                          admin: Annotated[str, Depends(get_current_admin)]):
     category = await db.scalar(select(Category).where(Category.id == category_id).with_for_update())
     if category is None:
         raise HTTPException(404, 'Категорію не знайдено')
     if await db.scalar(select(Product.id).where(Product.category_id == category_id).limit(1)):
         raise HTTPException(409, 'Спочатку перенесіть товари з цієї категорії або видаліть їх')
+    record_staff_event(db, admin, 'deleted', 'category', category.id, resource_label=category.name)
     await db.delete(category)
     await db.commit()
     directories.invalidate(Category)
@@ -235,10 +245,12 @@ async def get_platform(platform_id: int, db: Annotated[AsyncSession, Depends(get
 async def create_platform(
     platform: PlatformCreate,
     db: AsyncSession = Depends(get_db),
-    _: str = Depends(get_current_admin),
+    admin: str = Depends(get_current_admin),
 ):
     new_platform = Platform(name=platform.name)
     db.add(new_platform)
+    await db.flush()
+    record_staff_event(db, admin, 'published', 'platform', new_platform.id, resource_label=new_platform.name)
     await db.commit()
     directories.invalidate(Platform)
     await db.refresh(new_platform)
@@ -248,11 +260,14 @@ async def create_platform(
 @app.put('/api/platforms/{platform_id}', response_model=PlatformResponse)
 async def update_platform(platform_id: int, payload: PlatformCreate,
                           db: Annotated[AsyncSession, Depends(get_db)],
-                          _: Annotated[str, Depends(get_current_admin)]):
+                          admin: Annotated[str, Depends(get_current_admin)]):
     platform = await db.scalar(select(Platform).where(Platform.id == platform_id).with_for_update())
     if platform is None:
         raise HTTPException(404, 'Платформу не знайдено')
-    platform.name = payload.name
+    if platform.name != payload.name:
+        record_staff_event(db, admin, 'updated', 'platform', platform.id, resource_label=payload.name,
+                           changes={'name': [platform.name, payload.name]})
+        platform.name = payload.name
     await db.commit()
     directories.invalidate(Platform)
     await db.refresh(platform)
@@ -261,12 +276,13 @@ async def update_platform(platform_id: int, payload: PlatformCreate,
 
 @app.delete('/api/platforms/{platform_id}', status_code=204)
 async def delete_platform(platform_id: int, db: Annotated[AsyncSession, Depends(get_db)],
-                          _: Annotated[str, Depends(get_current_admin)]):
+                          admin: Annotated[str, Depends(get_current_admin)]):
     platform = await db.scalar(select(Platform).where(Platform.id == platform_id).with_for_update())
     if platform is None:
         raise HTTPException(404, 'Платформу не знайдено')
     if await db.scalar(select(Product.id).where(Product.platform_id == platform_id).limit(1)):
         raise HTTPException(409, 'Спочатку змініть платформу пов’язаних товарів або приберіть її в цих товарах')
+    record_staff_event(db, admin, 'deleted', 'platform', platform.id, resource_label=platform.name)
     await db.delete(platform)
     await db.commit()
     directories.invalidate(Platform)
@@ -376,7 +392,7 @@ async def create_product_with_images(
     main_image_index: int = Form(0),
     images: List[UploadFile] = File(default=[]),
     db: AsyncSession = Depends(get_db),
-    _: str = Depends(get_current_admin),
+    admin: str = Depends(get_current_admin),
 ):
     try:
         data = ProductCreate(name=name, description=description, specifications=specifications,
@@ -398,6 +414,8 @@ async def create_product_with_images(
                 url = await run_in_threadpool(write_upload, content, extension, uploaded_urls)
                 db.add(ProductImage(product_id=product.id, image_url=url,
                                     is_main=idx == main_image_index))
+            record_staff_event(db, admin, 'published', 'product', product.id, resource_label=product.name,
+                               changes={'price': [None, product.price], 'stock': [None, product.stock]})
         return {'status': 'success', 'product_id': product.id}
     except Exception:
         await remove_unreferenced_uploads(db, uploaded_urls)
@@ -409,7 +427,7 @@ async def update_product(
     product_id: int,
     payload: ProductUpdate,
     db: AsyncSession = Depends(get_db),
-    _: str = Depends(get_current_admin),
+    admin: str = Depends(get_current_admin),
 ):
     result = await db.execute(select(Product).where(Product.id == product_id).with_for_update())
     product = result.scalar_one_or_none()
@@ -422,8 +440,11 @@ async def update_product(
                          for field in ProductCreate.model_fields})
     except ValidationError as exc:
         raise RequestValidationError(exc.errors())
+    changed = field_changes({field: getattr(product, field) for field in update_data}, update_data)
     for field, value in update_data.items():
         setattr(product, field, value)
+    if changed:
+        record_staff_event(db, admin, 'updated', 'product', product.id, resource_label=product.name, changes=changed)
 
     await db.commit()
     await db.refresh(product)
@@ -434,7 +455,7 @@ async def update_product(
 async def delete_product(
     product_id: int,
     db: AsyncSession = Depends(get_db),
-    _: str = Depends(get_current_admin),
+    admin: str = Depends(get_current_admin),
 ):
     result = await db.execute(select(Product).where(Product.id == product_id).with_for_update())
     product = result.scalar_one_or_none()
@@ -444,6 +465,9 @@ async def delete_product(
     if await db.scalar(select(OrderItem.id).where(OrderItem.product_id == product_id).limit(1)):
         raise HTTPException(409, 'Товар має замовлення. Змініть наявність замість видалення.')
     urls = [image.image_url for image in product.images]
+    photos = sorted(image.id for image in product.images)
+    record_staff_event(db, admin, 'deleted', 'product', product.id, resource_label=product.name,
+                       changes={'photos': [photos, []]} if photos else None)
     await db.delete(product)
     await db.commit()
     await remove_unreferenced_uploads(db, urls)
@@ -467,23 +491,69 @@ async def get_admin_orders(
     response: Response,
     page: Annotated[int, Query(ge=1, le=1000000)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    status: Annotated[OrderStatus | None, Query()] = None,
     db: AsyncSession = Depends(get_db),
     _: str = Depends(get_current_admin),
 ):
+    return await list_admin_orders(response, db, AdminOrderSearch(page=page, page_size=page_size, status=status))
+
+
+@app.post("/api/admin/orders/search", response_model=List[AdminOrderResponse])
+async def search_admin_orders(
+    response: Response,
+    filters: AdminOrderSearch,
+    db: AsyncSession = Depends(get_db),
+    _: str = Depends(get_current_admin),
+):
+    # Keeping contact searches in the body leaves them out of URL access logs.
+    return await list_admin_orders(response, db, filters)
+
+
+async def list_admin_orders(response: Response, db: AsyncSession, filters: AdminOrderSearch) -> list[AdminOrderResponse]:
+    conditions = []
+    if (status := filters.status) is not None:
+        stored_statuses = [status, *(legacy for legacy, current in LEGACY_STATUSES.items() if current == status)]
+        conditions.append(Order.status.in_(stored_statuses))
+    if filters.order_id is not None:
+        conditions.append(Order.id == filters.order_id)
+    if filters.created_from is not None:
+        conditions.append(Order.created_at >= filters.created_from)
+    if filters.created_before is not None:
+        conditions.append(Order.created_at < filters.created_before)
+
+    matching = select(Order)
+    if filters.phone or filters.email:
+        matching = matching.join(Customer, Order.customer_id == Customer.id).outerjoin(Account, Order.account_id == Account.id)
+    if filters.phone:
+        digits = re.sub(r'[^0-9]', '', filters.phone)
+        if not digits:
+            raise HTTPException(422, 'Введіть хоча б одну цифру номера телефону.')
+        conditions.append(or_(
+            sa_func.regexp_replace(Customer.phone, '[^0-9]', '', 'g').contains(digits),
+            sa_func.regexp_replace(Account.phone, '[^0-9]', '', 'g').contains(digits),
+        ))
+    if filters.email:
+        conditions.append(or_(
+            Customer.email.icontains(filters.email, autoescape=True),
+            Account.email.icontains(filters.email, autoescape=True),
+        ))
+    matching = matching.where(*conditions)
+
     query = (
-        select(Order)
+        matching
         .options(
             selectinload(Order.customer),
             selectinload(Order.items).selectinload(OrderItem.product),
         )
         .order_by(Order.created_at.desc(), Order.id.desc())
-        .offset((page - 1) * page_size).limit(page_size)
+        .offset((filters.page - 1) * filters.page_size).limit(filters.page_size)
     )
-    response.headers["X-Total-Count"] = str(await db.scalar(select(sa_func.count(Order.id))))
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-Total-Count'] = str(await db.scalar(select(sa_func.count()).select_from(matching.subquery())))
     res = await db.execute(query)
     orders = res.scalars().all()
 
-    response = []
+    result = []
     for o in orders:
         c_name = (
             f"{o.customer.first_name} {o.customer.last_name}"
@@ -501,7 +571,7 @@ async def get_admin_orders(
             }
             for it in o.items
         ]
-        response.append(
+        result.append(
             AdminOrderResponse(
                 id=o.id,
                 customer_id=o.customer_id,
@@ -517,7 +587,7 @@ async def get_admin_orders(
                 items=items_data,
             )
         )
-    return response
+    return result
 
 
 @app.put("/api/admin/orders/{order_id}/status")

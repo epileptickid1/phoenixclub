@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import List, Optional
 from sqlalchemy import (
     CheckConstraint,
+    BigInteger,
     Index,
     Boolean,
     DateTime,
@@ -30,6 +31,22 @@ class StaffSession(Base):
     __tablename__ = 'staff_sessions'
     token_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class StaffAuditEvent(Base):
+    __tablename__ = 'staff_audit_events'
+    __table_args__ = (Index('ix_staff_audit_events_resource', 'resource_type', 'id'),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    actor: Mapped[str] = mapped_column(String(100))
+    action: Mapped[str] = mapped_column(String(24))
+    resource_type: Mapped[str] = mapped_column(String(24))
+    resource_id: Mapped[str] = mapped_column(String(64))
+    resource_label: Mapped[str | None] = mapped_column(String(255))
+    # Keep historical account IDs independently of the life of the account.
+    account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    changes: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class Account(SQLAlchemyBaseUserTableUUID, Base):

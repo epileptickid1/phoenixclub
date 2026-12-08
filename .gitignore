@@ -43,6 +43,7 @@ Desktop.ini
 tests/browser/results/
 
 /docs/
+/.claude/
 /.agents/
 /tasks.txt
 /skill-lock.json

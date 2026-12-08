@@ -43,8 +43,16 @@ test('cart survives authentication/back; lost order response retries once; owned
   await page.getByRole('button', { name: 'Перевірити замовлення' }).click();
   await expect(page.getByRole('heading', { name: 'Разом: 20.00 ₴' })).toBeVisible();
   let intercepted = false;
+  let checkoutPayload, checkoutCsrf;
   await page.route('**/api/orders', async (route) => {
-    if (!intercepted) { intercepted = true; const response = await route.fetch(); expect(response.ok()).toBeTruthy(); await route.abort(); }
+    if (!intercepted) {
+      intercepted = true;
+      checkoutPayload = route.request().postDataJSON();
+      checkoutCsrf = route.request().headers()['x-csrf-token'];
+      const response = await route.fetch();
+      expect(response.ok()).toBeTruthy();
+      await route.abort();
+    }
     else await route.continue();
   });
   await page.getByRole('button', { name: 'Створити замовлення', exact: true }).click();
@@ -68,6 +76,12 @@ test('cart survives authentication/back; lost order response retries once; owned
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Скасувати замовлення до відправлення' }).click();
   await expect(page.getByText(/Виконання: скасовано/)).toBeVisible();
+  const secondOrderResponse = await page.request.post('/api/orders', {
+    data: checkoutPayload,
+    headers: { 'X-CSRF-Token': checkoutCsrf, 'Idempotency-Key': randomUUID() },
+  });
+  expect(secondOrderResponse.ok()).toBeTruthy();
+  const secondOrderId = (await secondOrderResponse.json()).order_id;
   await page.getByRole('button', { name: 'Чат із магазином', exact: true }).click();
   await page.getByLabel('Повідомлення', { exact: true }).fill('Browser customer message');
   await page.getByRole('button', { name: 'Надіслати', exact: true }).click();
@@ -91,10 +105,11 @@ test('cart survives authentication/back; lost order response retries once; owned
   await page.setViewportSize({ width: 1280, height: 900 });
   await installStaffSession(page, headers);
   await page.goto('/admin');
-  await expect(page.getByRole('link', { name: 'Керування категоріями', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Категорії', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Керування категоріями', exact: true })).toHaveCount(0);
   const [statistics] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/api/admin/order-status-summary'),
-    page.getByRole('button', { name: 'ЗАМОВЛЕННЯ', exact: true }).click(),
+    page.getByRole('button', { name: 'Замовлення', exact: true }).click(),
   ]);
   expect(statistics.ok()).toBeTruthy();
   const summary = await statistics.json();
@@ -103,20 +118,40 @@ test('cart survives authentication/back; lost order response retries once; owned
   const formatCount = count => new Intl.NumberFormat('uk-UA').format(count);
   await expect(chart.locator('.chart-total strong')).toHaveText(formatCount(summary.total));
   await expect(chart.locator('.status-count')).toHaveText(summary.by_status.map(row => formatCount(row.count)));
-  await page.getByRole('button', { name: `#${orders[0].id} · Деталі`, exact: true }).click();
-  await expect(page.getByRole('heading', { name: `Замовлення #${orders[0].id}`, exact: true })).toBeVisible();
+  const adminOrder = page.locator('.admin-record').filter({
+    has: page.getByRole('button', { name: `#${orders[0].id} · Деталі`, exact: true }),
+  });
+  const orderStatus = adminOrder.getByRole('combobox', { name: `Статус замовлення #${orders[0].id}` });
+  await expect(orderStatus).toHaveValue('скасовано');
+  await expect(orderStatus).toBeDisabled();
+  const expandOrder = adminOrder.getByRole('button', { name: `#${orders[0].id} · Деталі`, exact: true });
+  await expandOrder.click();
+  const orderHeading = adminOrder.getByRole('heading', { name: `Замовлення #${orders[0].id}`, exact: true });
+  await expect(orderHeading).toBeVisible();
+  await expandOrder.click();
+  await expect(orderHeading).toHaveCount(0);
+  const activeOrder = page.locator('.admin-record').filter({
+    has: page.getByRole('button', { name: `#${secondOrderId} · Деталі`, exact: true }),
+  });
+  const activeOrderStatus = activeOrder.getByRole('combobox', { name: `Статус замовлення #${secondOrderId}` });
+  await expect(activeOrder.getByRole('button', { name: /Деталі/ })).toHaveAttribute('aria-expanded', 'false');
+  await activeOrderStatus.selectOption('підтверджено');
+  await expect(activeOrderStatus).toHaveValue('підтверджено');
+  await activeOrderStatus.selectOption('скасовано');
+  await expect(activeOrderStatus).toHaveValue('скасовано');
   expect(errors).toEqual([]);
 });
 
 test('staff signs in through the form and manages a category independently of checkout', async ({ page, request }) => {
   await page.goto('/admin/categories');
   await expect(page).toHaveURL(/\/admin\/login$/);
-  const manage = page.getByRole('link', { name: 'Керування категоріями', exact: true });
+  const manage = page.getByRole('button', { name: 'Категорії', exact: true });
   await expect(manage).toHaveCount(0);
   await fillStaffLogin(page);
   await page.getByRole('button', { name: 'УВІЙТИ', exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/);
   await manage.click();
+  await expect(page).toHaveURL(/\/admin\?tab=categories$/);
   const categoryName = `Browser category ${randomUUID().slice(0, 8)}`;
   await page.getByLabel('Назва нової категорії').fill(categoryName);
   const [created] = await Promise.all([
@@ -132,6 +167,9 @@ test('staff signs in through the form and manages a category independently of ch
     await page.getByLabel('Нова назва категорії').fill(categoryName + ' renamed');
     await page.getByRole('button', { name: 'Зберегти', exact: true }).click();
     await expect(row).toContainText(categoryName + ' renamed');
+    await page.goto('/admin/categories');
+    await expect(page).toHaveURL(/\/admin\?tab=categories$/);
+    await expect(row).toBeVisible();
     await row.getByRole('button', { name: 'Видалити', exact: true }).click();
     await page.getByRole('button', { name: 'Скасувати', exact: true }).click();
     await expect(row).toBeVisible();

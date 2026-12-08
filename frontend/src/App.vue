@@ -55,7 +55,7 @@ function trapCartFocus(event) {
 </script>
 
 <template>
-  <div class="app-layout">
+  <div class="app-layout" :class="{ 'portal-layout': route.meta.requiresAdmin || route.path === '/account' }">
     <!-- Верхня інформаційна стрічка -->
     <div class="top-bar">
       <div class="container top-bar-content">
@@ -85,11 +85,23 @@ function trapCartFocus(event) {
           <button type="submit" class="search-btn">ЗНАЙТИ</button>
         </form>
 
-        <!-- Кнопка кошика -->
         <div class="nav-actions">
-          <router-link v-if="isAdmin" to="/admin" class="staff-mode">Панель адміністратора</router-link>
-          <router-link :to="account ? '/account' : '/auth'" class="account-button" aria-label="Особистий кабінет" title="Особистий кабінет">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3M18 3l3 3"/></svg>
+          <router-link v-if="isAdmin" to="/admin" class="nav-icon nav-icon-admin"
+            aria-label="Панель адміністратора" title="Панель адміністратора">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3 5 6v5c0 4.1 2.8 7.4 7 10 4.2-2.6 7-5.9 7-10V6l-7-3Z" />
+              <circle cx="12" cy="10.5" r="1.5" />
+              <path d="M12 12v3" />
+            </svg>
+          </router-link>
+          <router-link :to="account ? '/account' : '/auth'" class="nav-icon nav-icon-account"
+            aria-label="Особистий кабінет" title="Особистий кабінет">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="7.5" r="3.5" />
+              <path d="M5 20v-1.5A5.5 5.5 0 0 1 10.5 13h3a5.5 5.5 0 0 1 5.5 5.5V20" />
+            </svg>
           </router-link>
           <button @click="openCart" class="cart-btn" type="button">
             КОШИК <span class="cart-badge">{{ cartCount }}</span>
@@ -100,7 +112,6 @@ function trapCartFocus(event) {
       <!-- Меню категорій -->
       <nav class="categories-nav">
         <div class="container cat-nav-container">
-          <router-link v-if="isAdmin" to="/admin/categories" class="category-add" aria-label="Керування категоріями" title="Додати, редагувати або видалити категорії">+</router-link>
           <router-link v-for="category in categories" :key="category.id" :to="`/category/${category.id}`">{{ category.name.toUpperCase() }}</router-link>
           <router-link class="repair-tab" to="/repairs">СЕРВІС ТА РЕМОНТ</router-link>
         </div>
@@ -117,6 +128,7 @@ function trapCartFocus(event) {
       <div class="container footer-content">
         <p>© 2026 PHOENIXCLUB. ВСІ ПРАВА ЗАХИЩЕНІ.</p>
         <p class="footer-sub">ОФІЦІЙНИЙ МАГАЗИН ТА СЕРВІСНИЙ ЦЕНТР</p>
+        <router-link :to="{ name: 'contacts' }" class="footer-sub footer-link">Контакти</router-link>
       </div>
     </footer>
 
@@ -202,8 +214,28 @@ function trapCartFocus(event) {
 </template>
 
 <style scoped>
-.category-add { font-size: 1.8rem; min-width: 44px; text-align: center; }
-.nav-actions { display: flex; align-items: center; flex-shrink: 0; }
+.nav-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+.nav-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border: 1px solid;
+  transition: background-color 150ms, border-color 150ms, color 150ms;
+}
+
+.nav-icon svg { width: 22px; height: 22px; }
+.nav-icon-account { color: var(--text-main); border-color: #8992a0; background: #fff; }
+.nav-icon-account:is(:hover, :focus-visible) { color: #984313; border-color: currentColor; background: #fff1e7; }
+.nav-icon-admin { color: #fff; border-color: #482963; background: #482963; border-radius: 8px !important; }
+.nav-icon-admin:is(:hover, :focus-visible) { border-color: #663c87; background: #663c87; }
+.nav-icon:focus-visible { outline: 2px solid var(--text-main); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-icon { transition: none; }
+}
 .qty-input { width: 62px; padding: 6px; border: 1px solid #777; }
 .stock-warning { color: #9f1b12; font-size: .85rem; }
 .app-layout {
@@ -397,6 +429,14 @@ function trapCartFocus(event) {
   padding: 36px 20px;
 }
 
+@media (max-width: 640px) {
+  .portal-layout .page-content { padding: 14px 8px 24px; }
+  .portal-layout :is(.top-bar, .search-bar, .categories-nav) { display: none; }
+  .portal-layout .nav-container { gap: 8px; padding: 8px 10px; }
+  .portal-layout .brand-logo { width: 34px; height: 34px; }
+  .portal-layout .brand-text { font-size: 1rem; }
+}
+
 .footer {
   background-color: #111827;
   border-top: 1px solid #1f2937;
@@ -408,13 +448,29 @@ function trapCartFocus(event) {
 
 .footer-content {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 12px 20px;
 }
 
 .footer-sub {
   color: #6b7280;
   font-weight: 700;
+  text-transform: uppercase;
+}
+
+.footer-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 6px;
+  text-decoration: none;
+}
+
+.footer-link:focus-visible {
+  outline: 2px solid #ffa568;
+  outline-offset: 3px;
 }
 
 /* Модальне вікно кошика */
@@ -712,7 +768,7 @@ function trapCartFocus(event) {
   .footer-content {
     flex-direction: column;
     text-align: center;
-    gap: 4px;
+    gap: 10px;
   }
 }
 </style>

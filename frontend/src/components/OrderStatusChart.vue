@@ -62,8 +62,9 @@ watch([() => props.statusRevision, retryCount], async (_, __, onCleanup) => {
 .status-chart {
   margin-block-end: 1.5rem;
   padding: clamp(.875rem, 3vw, 1.5rem);
-  border: 1px solid var(--border);
-  background: var(--bg-card);
+  border: 1px solid var(--workspace-line, var(--border));
+  background: var(--workspace-surface, var(--bg-card));
+  border-radius: 8px !important;
   line-height: 1.5;
 }
 
@@ -79,11 +80,11 @@ watch([() => props.statusRevision, retryCount], async (_, __, onCleanup) => {
 .chart-header h2 {
   font-size: 1.125rem;
   line-height: 1.35;
-  font-weight: 800;
+  font-weight: 690;
 }
 
 .chart-total {
-  color: var(--text-muted);
+  color: var(--workspace-muted, var(--text-muted));
   font-size: .875rem;
 }
 
@@ -125,7 +126,7 @@ watch([() => props.statusRevision, retryCount], async (_, __, onCleanup) => {
 .bar-fill {
   display: block;
   height: 100%;
-  background: var(--border-dark);
+  background: var(--workspace-accent, var(--border-dark));
 }
 
 .status-count {

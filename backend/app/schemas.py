@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, List, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 ProductName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
@@ -216,6 +216,19 @@ class CheckoutRequest(BaseModel):
 
 class OrderStatusUpdate(BaseModel):
     status: OrderStatus
+
+
+class AdminOrderSearch(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+    page: int = Field(default=1, ge=1, le=1000000)
+    page_size: int = Field(default=20, ge=1, le=100)
+    status: OrderStatus | None = None
+    order_id: int | None = Field(default=None, ge=1, le=2**31 - 1)
+    created_from: AwareDatetime | None = None
+    created_before: AwareDatetime | None = None
+    phone: str = Field(default='', max_length=40)
+    email: str = Field(default='', max_length=320)
 
 
 class AdminOrderResponse(BaseModel):

@@ -1,6 +1,7 @@
+import hashlib
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import bcrypt
@@ -9,6 +10,10 @@ from fastapi import HTTPException, status
 from fastapi.security import HTTPBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import StaffSession
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -88,3 +93,19 @@ def staff_identity(token: str) -> str:
     except JWTError:
         raise unauthorized()
     return ADMIN_USERNAME
+
+
+def staff_token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def active_staff_username(db: AsyncSession, token: str) -> str | None:
+    try:
+        username = staff_identity(token)
+    except HTTPException:
+        return None
+    active = await db.scalar(select(StaffSession.token_digest).where(
+        StaffSession.token_digest == staff_token_digest(token),
+        StaffSession.expires_at > datetime.now(timezone.utc),
+    ))
+    return username if active is not None else None

@@ -13,31 +13,46 @@
 .account-page .account-error { color: #a02121; }
 .account-page :focus-visible { outline: 3px solid #c95115; outline-offset: 3px; }
 .auth-page > a { display: block; margin-top: 24px; color: #853000; }
-.account-button { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: inherit; border: 1px solid currentColor; border-radius: 50%; margin-right: 12px; }
-.account-button svg { width: 25px; height: 25px; }
 @media (max-width: 600px) { .account-page { margin: 16px 12px; padding: 20px; } }
-.customer-dashboard { max-width: 1180px; border-top: 0; padding: 28px 0; background: transparent; }
-.dashboard-layout { display: grid; grid-template-columns: 250px minmax(0,1fr); gap: 32px; align-items: start; }
-.dashboard-menu { display: flex; flex-direction: column; gap: 6px; background: #fff; padding: 18px; border: 1px solid #ddd; }
-.dashboard-menu button { text-align: left; background: white; border: 0; border-left: 3px solid transparent; border-radius: 0; }
-.dashboard-menu button[aria-pressed=true] { border-left-color: #e76320; background: #fff4eb; font-weight: 700; }
-.account-identity { overflow-wrap: anywhere; padding: 8px 12px 16px; border-bottom: 1px solid #ddd; }
-.dashboard-content { min-width: 0; background: white; padding: 28px; border: 1px solid #ddd; }
-.dashboard-content h2 { margin: 0 0 20px; font-size: 1.5rem; }
-.dashboard-content h3 { margin: 24px 0 12px; }
-.session-notice { padding: 12px 16px; margin-bottom: 22px; background: #fff4eb; }
-.staff-mode { padding: 8px; font-size: .8rem; text-decoration: underline; }
-.record-list { display: grid; gap: 12px; margin: 24px 0; }
-.record-list button { display: flex; align-items: center; justify-content: space-between; gap: 18px; text-align: left; padding: 18px; background: white; border: 1px solid #ddd; }
-.record-list button[aria-pressed=true] { border-color: #e76320; background: #fff9f4; }
-.record-list small { display: block; color: #666; margin-top: 8px; }
-.record-list button > span { min-width: 0; overflow-wrap: anywhere; }
-.record-status { padding: 6px 10px; background: #f0f1f3; border-radius: 4px; font-size: .85rem; }
-.record-detail { border-top: 2px solid #e76320; margin-top: 24px; padding-top: 24px; }
-.record-detail article { margin-top: 22px; }
-.record-detail article > p { margin: 12px 0; }
-.record-detail article ol { list-style: none; padding: 0 0 0 18px; border-left: 2px solid #ddd; }
-.record-detail article li { margin: 14px 0; line-height: 1.6; overflow-wrap: anywhere; }
+.record-list { display: grid; list-style: none; gap: 10px; margin: 18px 0; padding: 0; }
+.record-status {
+  display: inline-block;
+  max-width: 100%;
+  padding: 5px 8px;
+  background: #edf1f5;
+  color: var(--workspace-ink, #1c2735);
+  border-radius: 6px;
+  font-size: .83rem;
+}
 .empty-account { padding: 28px 0; color: #555; }
-.bonus-state { padding: 24px; background: #fff4eb; border-left: 4px solid #e76320; font-weight: 700; margin-bottom: 20px; }
-@media(max-width: 760px) { .dashboard-layout { grid-template-columns: 1fr; gap: 18px; } .customer-dashboard { padding: 0; } .dashboard-content { padding: 20px; } .record-list button { flex-wrap: wrap; } }
+.workspace-empty {
+  border: 1px dashed var(--workspace-line, #dbe2e9);
+  padding: 16px;
+  margin: 16px 0 0;
+  border-radius: 8px;
+  color: var(--workspace-muted, #536274);
+}
+.workspace-empty a { margin-inline-start: 4px; color: var(--workspace-accent, #ae461b); text-decoration: underline; }
+.workspace .account-error { color: #8a3030; }
+.workspace :where(.account-form button, .account-tabs button, .account-primary, .profile-email button, .account-record-detail button, .customer-logout) {
+  min-height: 42px;
+  padding: 8px 13px;
+  border: 1px solid var(--workspace-control);
+  border-radius: 5px !important;
+  font: inherit;
+  cursor: pointer;
+  background: var(--workspace-surface);
+}
+.workspace .account-primary {
+  background: var(--workspace-accent);
+  border-color: var(--workspace-accent);
+  color: white;
+  font-weight: 650;
+}
+.workspace .account-primary:disabled {
+  background: #e6ebf1;
+  color: var(--workspace-muted);
+  border-color: var(--workspace-line);
+}
+.workspace button:disabled { cursor: not-allowed; }
+.workspace .account-form :is(input, select, textarea) { border-color: var(--workspace-control); }

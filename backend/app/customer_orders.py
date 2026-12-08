@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.accounts import CurrentAccount, Db, require_csrf
 from app.staff_sessions import get_current_admin
+from app.audit import record_staff_event
 from app.checkout_options import public_options, resolve_options
 from app.database import get_db
 from app.models import Order, OrderEvent, Product
@@ -82,4 +83,7 @@ async def cancel_order(order_id: int, account: CurrentAccount, db: TransactionDb
 
 @router.get('/admin/orders/{order_id}')
 async def admin_order(order_id: int, admin: Admin, db: Db):
-    return await details(db, order_id)
+    order = await details(db, order_id)
+    record_staff_event(db, admin, 'viewed', 'order', order_id, account_id=order['account_id'])
+    await db.commit()
+    return order

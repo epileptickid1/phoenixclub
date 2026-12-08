@@ -7,6 +7,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from sqlalchemy import select, text
 
+from app.audit import record_staff_event
 from app.models import Customer, Order, OrderItem, Product, OrderEvent
 from app.checkout_options import resolve_options
 
@@ -100,14 +101,23 @@ async def change_status(db, order_id, new_status, actor='admin', account_id=None
             return {'status': 'success', 'order_id': order.id, 'new_status': current_status}
         if new_status not in TRANSITIONS.get(current_status, set()):
             raise HTTPException(409, 'Недопустима зміна статусу замовлення')
+        staff = actor.removeprefix('admin:') if actor.startswith('admin:') else None
         if new_status == 'скасовано' and order.inventory_reserved:
             items = (await db.scalars(select(OrderItem).where(OrderItem.order_id == order.id))).all()
             products = (await db.scalars(select(Product).where(Product.id.in_([i.product_id for i in items]))
                                         .order_by(Product.id).with_for_update())).all()
             by_id = {p.id: p for p in products}
             for item in items:
-                by_id[item.product_id].stock += item.quantity
+                product = by_id[item.product_id]
+                previous_stock = product.stock
+                product.stock += item.quantity
+                if staff:
+                    record_staff_event(db, staff, 'updated', 'product', product.id, resource_label=product.name,
+                                       changes={'stock': [previous_stock, product.stock], 'order_id': [None, order.id]})
             order.inventory_reserved = False
         order.status = new_status
         db.add(OrderEvent(order_id=order.id, actor=actor, status=new_status, note='Статус замовлення оновлено'))
+        if staff:
+            record_staff_event(db, staff, 'status_changed', 'order', order.id,
+                               account_id=order.account_id, changes={'status': [current_status, new_status]})
     return {'status': 'success', 'order_id': order.id, 'new_status': order.status}

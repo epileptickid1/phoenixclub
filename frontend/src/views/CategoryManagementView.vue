@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref } from 'vue';
 import api from '../api';
 import { categories, categoriesError, loadCategories } from '../catalog';
 
@@ -9,8 +9,16 @@ const busy = ref(false);
 const error = ref('');
 const message = ref('');
 const pendingDelete = ref(null);
-onMounted(loadCategories);
-function edit(category) { editingId.value = category.id; name.value = category.name; error.value = ''; }
+const nameInput = ref(null);
+
+function edit(category) {
+  editingId.value = category.id;
+  name.value = category.name;
+  error.value = '';
+  message.value = '';
+  pendingDelete.value = null;
+  nameInput.value?.focus();
+}
 function reset() { editingId.value = null; name.value = ''; }
 async function save() {
   if (busy.value) return;
@@ -36,43 +44,86 @@ async function remove() {
 </script>
 
 <template>
-  <section class="category-manager">
-    <router-link to="/admin">← Адмін-панель</router-link>
-    <h1>Категорії</h1>
-    <p>Для категорії потрібна лише назва. Категорію з товарами можна видалити після перенесення товарів.</p>
+  <section class="category-manager" aria-labelledby="category-manager-title">
+    <h2 id="category-manager-title">Категорії</h2>
     <form @submit.prevent="save">
-      <label for="category-name">{{ editingId ? 'Нова назва категорії' : 'Назва нової категорії' }}</label>
-      <input id="category-name" v-model="name" maxlength="100" required :disabled="busy" />
-      <button :disabled="busy || !name.trim()">{{ editingId ? 'Зберегти' : 'Додати' }}</button>
-      <button v-if="editingId" type="button" @click="reset" :disabled="busy">Скасувати редагування</button>
+      <label class="category-field" for="category-name">
+        {{ editingId ? 'Нова назва категорії' : 'Назва нової категорії' }}
+        <input id="category-name" ref="nameInput" v-model="name" maxlength="100" required :disabled="busy" />
+      </label>
+      <div class="category-actions">
+        <button class="primary-action" :disabled="busy || !name.trim()">{{ editingId ? 'Зберегти' : 'Додати' }}</button>
+        <button v-if="editingId" type="button" @click="reset" :disabled="busy">Скасувати редагування</button>
+      </div>
     </form>
     <p v-if="error || categoriesError" role="alert">{{ error || categoriesError }}</p>
     <p v-if="message" role="status">{{ message }}</p>
-    <ul>
+    <ul v-if="categories.length">
       <li v-for="category in categories" :key="category.id">
-        <router-link :to="`/category/${category.id}`">{{ category.name }}</router-link>
-        <button @click="edit(category)" :disabled="busy">Редагувати</button>
-        <button @click="pendingDelete = category" :disabled="busy">Видалити</button>
+        <div class="category-row">
+          <router-link :to="`/category/${category.id}`">{{ category.name }}</router-link>
+          <div class="category-actions">
+            <button @click="edit(category)" :disabled="busy">Редагувати</button>
+            <button @click="pendingDelete = category" :disabled="busy">Видалити</button>
+          </div>
+        </div>
+        <div v-if="pendingDelete?.id === category.id" class="confirmation" role="group" aria-label="Підтвердження видалення">
+          <p>Видалити категорію «{{ category.name }}»? Якщо в ній є товари, спочатку перенесіть їх.</p>
+          <div class="category-actions">
+            <button class="delete-action" @click="remove" :disabled="busy">Так, видалити</button>
+            <button @click="pendingDelete = null" :disabled="busy">Скасувати</button>
+          </div>
+        </div>
       </li>
     </ul>
-    <div v-if="pendingDelete" class="confirmation" role="group" aria-label="Підтвердження видалення">
-      <p>Видалити категорію «{{ pendingDelete.name }}»?</p>
-      <button @click="remove" :disabled="busy">Так, видалити</button>
-      <button @click="pendingDelete = null" :disabled="busy">Скасувати</button>
-    </div>
+    <p v-else-if="!categoriesError" class="category-empty">Категорій ще немає.</p>
   </section>
 </template>
 
 <style scoped>
-.category-manager { max-width: 850px; margin: auto; }
-form { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; padding: 20px 0; }
-input { padding: 10px; border: 1px solid #333; }
-button { padding: 10px 14px; cursor: pointer; }
+.category-manager { min-width: 0; color: var(--workspace-ink, #1c2735); }
+h2 { margin: 0 0 16px; font-size: 1.5rem; }
+form {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  background: var(--workspace-surface, #fff);
+  border: 1px solid var(--workspace-line, #dbe2e9);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+.category-field { display: grid; gap: 6px; flex: 1 1 13rem; min-width: 0; font-weight: 600; }
+input, button {
+  min-height: 42px;
+  border: 1px solid var(--workspace-line, #dbe2e9);
+  border-radius: 8px;
+  background: var(--workspace-surface, #fff);
+  color: inherit;
+  padding: 8px 12px;
+  font: inherit;
+}
+input { width: 100%; min-width: 0; box-sizing: border-box; }
+button { cursor: pointer; font-weight: 600; }
 button:disabled { cursor: default; opacity: .6; }
-ul { list-style: none; padding: 0; }
-li { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 12px 0; border-bottom: 1px solid #ddd; }
-li a { margin-right: auto; }
-.confirmation { border: 2px solid #da6a13; padding: 16px; }
-[role=alert] { color: #a21c13; }
-button:focus-visible, input:focus-visible { outline: 3px solid #156cc4; outline-offset: 2px; }
+.primary-action { color: #fff; background: var(--workspace-accent, #ae461b); border-color: transparent; }
+.category-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--workspace-line, #dbe2e9);
+  background: var(--workspace-surface, #fff);
+  border-radius: 12px;
+}
+li { padding: 12px 16px; }
+li + li { border-top: 1px solid var(--workspace-line, #dbe2e9); }
+.category-row { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+.category-row a { color: inherit; flex: 1 1 12rem; font-weight: 650; overflow-wrap: anywhere; }
+.confirmation { margin-top: 12px; padding: 12px; border-left: 3px solid #a21c13; background: #fff5f3; }
+.confirmation p { margin: 0 0 8px; }
+.delete-action, [role=alert] { color: #a21c13; }
+.category-empty { color: var(--workspace-muted, #516477); }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--workspace-accent, #ae461b); outline-offset: 2px; }
 </style>

@@ -327,4 +327,23 @@ CREATE INDEX ix_staff_sessions_expires_at ON staff_sessions (expires_at);
 
 UPDATE alembic_version SET version_num='0009' WHERE alembic_version.version_num = '0008';
 
+-- Running upgrade 0009 -> 0010
+
+CREATE TABLE staff_audit_events (
+    id BIGSERIAL NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    actor VARCHAR(100) NOT NULL,
+    action VARCHAR(24) NOT NULL,
+    resource_type VARCHAR(24) NOT NULL,
+    resource_id VARCHAR(64) NOT NULL,
+    resource_label VARCHAR(255),
+    account_id UUID,
+    changes JSONB,
+    PRIMARY KEY (id)
+);
+
+CREATE INDEX ix_staff_audit_events_resource ON staff_audit_events (resource_type, id);
+
+UPDATE alembic_version SET version_num='0010' WHERE alembic_version.version_num = '0009';
+
 COMMIT;

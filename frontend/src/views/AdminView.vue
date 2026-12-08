@@ -1,43 +1,39 @@
 <script setup>
-import { computed, ref, onMounted } from 'vue';
+import { computed, ref, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../api';
 import Pagination from '../components/Pagination.vue';
 import ProductFields from '../components/ProductFields.vue';
 import ProductGalleryEditor from '../components/ProductGalleryEditor.vue';
-import BulkPrices from '../components/BulkPrices.vue';
+import { categories, loadCategories } from '../catalog';
 import { productChanges } from '../productFields';
-import OrderDetails from '../components/OrderDetails.vue';
-import OrderStatusChart from '../components/OrderStatusChart.vue';
-import StoreChat from '../components/StoreChat.vue';
+import AdminOrders from '../components/AdminOrders.vue';
+import AdminAuditLog from '../components/AdminAuditLog.vue';
 import PlatformManager from '../components/PlatformManager.vue';
 import CustomerManager from '../components/CustomerManager.vue';
 import AdminSupportView from './AdminSupportView.vue';
+import CategoryManagementView from './CategoryManagementView.vue';
 import { clearAdminSession } from '../adminSession';
 
 const router = useRouter();
 const route = useRoute();
-const tabs = ['manage-products', 'add-product', 'orders', 'repairs', 'chat', 'platforms', 'customers'];
+const navigation = [
+  { label: 'Каталог', items: [['manage-products', 'Товари'], ['add-product', 'Додати товар'], ['categories', 'Категорії'], ['platforms', 'Платформи']] },
+  { label: 'Обслуговування', items: [['orders', 'Замовлення'], ['repairs', 'Ремонти'], ['customers', 'Клієнти'], ['chat', 'Чат із клієнтами']] },
+  { label: 'Адміністрування', items: [['audit', 'Журнал дій']] },
+];
+const tabs = navigation.flatMap(group => group.items.map(([tab]) => tab));
 const currentTab = computed({
   get: () => tabs.includes(route.query.tab) ? route.query.tab : 'manage-products',
   set: tab => router.push({ path: '/admin', query: { tab } }),
 });
 const fileInputRef = ref(null);
 
-const categories = ref([]);
 const savingEdit = ref(false);
 const productsList = ref([]);
 const loadingProducts = ref(false);
 const productPage = ref(1);
 const productTotal = ref(0);
-const priceSelection = ref([]);
-function pricesApplied(count) {
-  priceSelection.value = [];
-  statusMessage.value = 'Ціни оновлено. Товарів: ' + count;
-  loadProducts();
-}
-const orderPage = ref(1);
-const orderTotal = ref(0);
 
 // Форма додавання товару
 const form = ref({
@@ -66,17 +62,11 @@ const isSubmitting = ref(false);
 const statusMessage = ref('');
 const errorMessage = ref('');
 
-const loadCategories = async () => {
-  try {
-    const res = await api.get('/categories');
-    categories.value = res.data;
-    if (categories.value.length > 0 && !form.value.category_id) {
-      form.value.category_id = categories.value[0].id;
-    }
-  } catch (err) {
-    console.error('Помилка завантаження категорій:', err);
+watch(categories, (available) => {
+  if (!available.some(category => category.id === form.value.category_id)) {
+    form.value.category_id = available[0]?.id ?? null;
   }
-};
+}, { immediate: true });
 
 const loadProducts = async () => {
   try {
@@ -92,53 +82,10 @@ const loadProducts = async () => {
   }
 };
 
-const ordersList = ref([]);
-const loadingOrders = ref(false);
-const orderDetails = ref(null);
-const orderStatusRevision = ref(0);
-async function showOrder(id) {
-  try { orderDetails.value = (await api.get(`/admin/orders/${id}`)).data; }
-  catch (err) { errorMessage.value = err.response?.data?.detail || 'Не вдалося завантажити замовлення'; }
-}
-
-const loadOrders = async () => {
-  try {
-    loadingOrders.value = true;
-    const res = await api.get('/admin/orders', { params: { page: orderPage.value } });
-    ordersList.value = res.data;
-    orderTotal.value = Number(res.headers['x-total-count']);
-  } catch (err) {
-    errorMessage.value = 'Помилка завантаження замовлень: ' + (err.response?.data?.detail || err.message);
-  } finally {
-    loadingOrders.value = false;
-  }
-};
-
-const changeOrderStatus = async (orderId, newStatus) => {
-  try {
-    await api.put(`/admin/orders/${orderId}/status`, { status: newStatus });
-    const order = ordersList.value.find(o => o.id === orderId);
-    if (order) order.status = newStatus;
-    if (orderDetails.value?.id === orderId) await showOrder(orderId);
-  } catch (err) {
-    errorMessage.value = err.response?.data?.detail || 'Не вдалося оновити статус замовлення';
-    await loadOrders();
-  } finally {
-    orderStatusRevision.value++;
-  }
-};
-
 const changeProductPage = (value) => { productPage.value = value; loadProducts(); };
-const changeOrderPage = (value) => { orderPage.value = value; loadOrders(); };
-const transitions = {
-  'новий': ['підтверджено', 'скасовано'], pending: ['підтверджено', 'скасовано'],
-  'підтверджено': ['відправлено', 'скасовано'], 'відправлено': ['виконано'],
-  'виконано': [], 'скасовано': [],
-};
 onMounted(() => {
   loadCategories();
   loadProducts();
-  loadOrders();
 });
 
 const onFilesSelected = (event) => {
@@ -295,221 +242,143 @@ const deleteProduct = async (id) => {
 </script>
 
 <template>
-  <div class="admin-panel">
-    <div class="admin-header">
-      <div>
-        <h1>ПАНЕЛЬ АДМІНІСТРАТОРА</h1>
-        <p>Управління каталогом та товарами PhoenixClub</p>
-      </div>
-      <button @click="handleLogout" class="btn-logout">ВИХІД</button>
-    </div>
+  <section class="workspace" aria-labelledby="admin-title">
+    <header class="workspace-header">
+      <h1 id="admin-title">Панель адміністратора</h1>
+      <button type="button" class="workspace-secondary" @click="handleLogout">Вийти з панелі</button>
+    </header>
 
-    <p v-if="errorMessage" role="alert" class="error-message">{{ errorMessage }}</p>
-    <!-- Вкладки панелі -->
-    <div class="admin-tabs">
-      <button 
-        :class="{ active: currentTab === 'manage-products' }" 
-        @click="currentTab = 'manage-products'"
-      >
-        КЕРУВАННЯ ТОВАРАМИ
-      </button>
-      <button 
-        :class="{ active: currentTab === 'add-product' }" 
-        @click="currentTab = 'add-product'"
-      >
-        ДОДАТИ ТОВАР
-      </button>
-      <button 
-        :class="{ active: currentTab === 'orders' }" 
-        @click="currentTab = 'orders'"
-      >
-        ЗАМОВЛЕННЯ
-      </button>
-      <button :class="{ active: currentTab === 'repairs' }" :aria-pressed="currentTab === 'repairs'" @click="currentTab = 'repairs'">РЕМОНТ</button>
-      <button :class="{ active: currentTab === 'chat' }" :aria-pressed="currentTab === 'chat'" @click="currentTab = 'chat'">ЧАТ ІЗ КЛІЄНТАМИ</button>
-      <button :class="{ active: currentTab === 'platforms' }" :aria-pressed="currentTab === 'platforms'" @click="currentTab = 'platforms'">ПЛАТФОРМИ</button>
-      <button :class="{ active: currentTab === 'customers' }" :aria-pressed="currentTab === 'customers'" @click="currentTab = 'customers'">КЛІЄНТИ</button>
-    </div>
-    <AdminSupportView v-if="['repairs', 'chat'].includes(currentTab)" :key="currentTab" :mode="currentTab" embedded />
-    <PlatformManager v-if="currentTab === 'platforms'" />
-    <CustomerManager v-if="currentTab === 'customers'" />
+    <div class="workspace-layout">
+      <nav class="workspace-sidebar workspace-nav" aria-label="Розділи панелі адміністратора">
+        <div v-for="group in navigation" :key="group.label" class="workspace-nav-group">
+          <p class="workspace-nav-heading">{{ group.label }}</p>
+          <button v-for="[tab, label] in group.items" :key="tab" type="button"
+            :aria-current="currentTab === tab ? 'page' : undefined" @click="currentTab = tab">{{ label }}</button>
+        </div>
+      </nav>
+      <div class="workspace-content">
+        <p v-if="errorMessage" role="alert" class="error-message">{{ errorMessage }}</p>
+        <AdminSupportView v-if="['repairs', 'chat'].includes(currentTab)" :key="currentTab" :mode="currentTab" embedded />
+        <PlatformManager v-if="currentTab === 'platforms'" />
+        <CategoryManagementView v-if="currentTab === 'categories'" />
+        <CustomerManager v-if="currentTab === 'customers'" />
+        <AdminAuditLog v-if="currentTab === 'audit'" />
 
-    <!-- ВКЛАДКА 1: Керування товарами -->
-    <div v-if="currentTab === 'manage-products'" class="tab-content">
-      <BulkPrices v-if="priceSelection.length" :ids="priceSelection" @applied="pricesApplied" @clear="priceSelection = []" />
-      <Pagination :page="productPage" :total="productTotal" :busy="loadingProducts" @change="changeProductPage" />
-      <div v-if="loadingProducts" class="empty-state">ЗАВАНТАЖЕННЯ СПИСКУ ТОВАРІВ...</div>
-      <div v-else-if="productsList.length === 0" class="empty-state">У каталозі поки немає жодного товару.</div>
-      
-      <div v-else class="table-responsive">
-        <table class="admin-table">
-          <thead>
-            <tr>
-              <th scope="col">Для зміни цін</th><th>ФОТО</th>
-              <th>НАЗВА</th>
-              <th>КАТЕГОРІЯ</th>
-              <th>ЦІНА / ЗНИЖКА</th>
-              <th>СТАТУС НАЯВНОСТІ</th>
-              <th>ДІЇ</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in productsList" :key="item.id">
-              <td><input type="checkbox" v-model="priceSelection" :value="item.id"
-                :disabled="priceSelection.length >= 100 && !priceSelection.includes(item.id)"
-                :aria-label="'Обрати для зміни цін: ' + item.name"></td>
-              <td class="photo-cell">
-                <img 
-                  v-if="item.main_image_url" 
-                  :src="item.main_image_url" 
-                  class="thumb-img" 
-                />
-                <span v-else class="no-img-badge">НЕМАЄ</span>
-              </td>
-              <td>
-                <strong>{{ item.name }}</strong>
-                <div class="sub-condition">{{ item.is_used ? 'Вживаний' : 'Новий' }}</div>
-              </td>
-              <td>
-                <span class="cat-pill">
-                  {{ categories.find(c => c.id === item.category_id)?.name || `ID: ${item.category_id}` }}
-                </span>
-              </td>
-              <td>
-                <div v-if="item.discount_price != null" class="price-discount-box">
-                  <span class="old-price">{{ Number(item.price).toFixed(2) }} ₴</span>
-                  <span class="active-discount">{{ Number(item.discount_price).toFixed(2) }} ₴</span>
-                </div>
-                <div v-else>
-                  <strong>{{ Number(item.price).toFixed(2) }} ₴</strong>
-                </div>
-              </td>
-              <td>
-                <span :class="item.stock > 0 ? 'in-stock' : 'out-of-stock'">{{ item.stock }}</span>
-              </td>
-              <td class="actions-cell">
-                <button class="btn-action edit" @click="openEditModal(item)">РЕДАГУВАТИ</button>
-                <button class="btn-action delete" @click="deleteProduct(item.id)">ВИДАЛИТИ</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+        <!-- ВКЛАДКА 1: Керування товарами -->
+        <div v-if="currentTab === 'manage-products'" class="tab-content">
+          <h2 class="admin-section-title">Товари</h2>
+          <Pagination :page="productPage" :total="productTotal" :busy="loadingProducts" @change="changeProductPage" />
+          <div v-if="loadingProducts" class="empty-state" role="status">Завантажуємо товари…</div>
+          <div v-else-if="productsList.length === 0" class="empty-state">У каталозі поки немає жодного товару.</div>
 
-    <!-- ВКЛАДКА 2: Додати новий товар -->
-    <div v-if="currentTab === 'add-product'" class="tab-content">
-      <form @submit.prevent="submitProduct" class="product-form">
-        <ProductFields v-model="form" :categories="categories" prefix="create" />
-        <div class="images-section">
-          <label>ФОТОГРАФІЇ ТОВАРУ</label>
-          <div class="upload-controls">
-            <input 
-              ref="fileInputRef" 
-              type="file" 
-              multiple 
-              accept=".jpg,.jpeg,.png,.webp,.gif"
-              @change="onFilesSelected" 
-              class="file-input" 
-            />
-            <span class="upload-hint">До 5 фото, до 5 МБ кожне: JPG, PNG, WebP, GIF. Можна обирати по черзі.</span>
-          </div>
-
-          <p v-if="uploadedImages.length" class="hint">
-            Клікніть на фото, щоб зробити його <strong>ГОЛОВНИМ</strong> для каталогу:
-          </p>
-
-          <div class="previews-grid">
-            <div 
-              v-for="(img, index) in uploadedImages" 
-              :key="index" 
-              class="preview-card"
-              :class="{ 'is-main': mainImageIndex === index }"
-              @click="setMainImage(index)"
-            >
-              <img :src="img.preview" alt="Прев'ю" />
-              <button type="button" class="btn-remove" @click.stop="removeImage(index)">✕</button>
-              <span class="main-badge" v-if="mainImageIndex === index">ГОЛОВНА</span>
-            </div>
+          <div v-else class="table-responsive">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th scope="col">Фото</th>
+                  <th scope="col">Назва</th>
+                  <th scope="col">Категорія</th>
+                  <th scope="col">Ціна</th>
+                  <th scope="col">Кількість</th>
+                  <th scope="col">Дії</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in productsList" :key="item.id">
+                  <td class="photo-cell">
+                    <img
+                      v-if="item.main_image_url"
+                      :src="item.main_image_url"
+                      class="thumb-img"
+                    />
+                    <span v-else class="no-img-badge">НЕМАЄ</span>
+                  </td>
+                  <td>
+                    <strong>{{ item.name }}</strong>
+                    <div class="sub-condition">{{ item.is_used ? 'Вживаний' : 'Новий' }}</div>
+                  </td>
+                  <td>
+                    <span class="cat-pill">
+                      {{ categories.find(c => c.id === item.category_id)?.name || `ID: ${item.category_id}` }}
+                    </span>
+                  </td>
+                  <td>
+                    <div v-if="item.discount_price != null" class="price-discount-box">
+                      <span class="old-price">{{ Number(item.price).toFixed(2) }} ₴</span>
+                      <span class="active-discount">{{ Number(item.discount_price).toFixed(2) }} ₴</span>
+                    </div>
+                    <div v-else>
+                      <strong>{{ Number(item.price).toFixed(2) }} ₴</strong>
+                    </div>
+                  </td>
+                  <td>
+                    <span :class="item.stock > 0 ? 'in-stock' : 'out-of-stock'">{{ item.stock }}</span>
+                  </td>
+                  <td class="actions-cell">
+                    <button class="btn-action edit" @click="openEditModal(item)">Редагувати</button>
+                    <button class="btn-action delete" @click="deleteProduct(item.id)">Видалити</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
-        <p v-if="statusMessage" class="status-msg success">{{ statusMessage }}</p>
-        <p v-if="errorMessage" class="status-msg error">{{ errorMessage }}</p>
+        <!-- ВКЛАДКА 2: Додати новий товар -->
+        <div v-if="currentTab === 'add-product'" class="tab-content">
+          <form @submit.prevent="submitProduct" class="product-form">
+            <ProductFields v-model="form" :categories="categories" prefix="create" />
+            <div class="images-section">
+              <label>ФОТОГРАФІЇ ТОВАРУ</label>
+              <div class="upload-controls">
+                <input
+                  ref="fileInputRef"
+                  type="file"
+                  multiple
+                  accept=".jpg,.jpeg,.png,.webp,.gif"
+                  @change="onFilesSelected"
+                  class="file-input"
+                />
+                <span class="upload-hint">До 5 фото, до 5 МБ кожне: JPG, PNG, WebP, GIF. Можна обирати по черзі.</span>
+              </div>
 
-        <button type="submit" class="submit-btn" :disabled="isSubmitting">
-          {{ isSubmitting ? 'ЗБЕРЕЖЕННЯ ДАНИХ...' : 'ОПУБЛІКУВАТИ ТОВАР' }}
-        </button>
-      </form>
-    </div>
+              <p v-if="uploadedImages.length" class="hint">
+                Клікніть на фото, щоб зробити його <strong>ГОЛОВНИМ</strong> для каталогу:
+              </p>
 
-    <!-- ВКЛАДКА 3: Замовлення -->
-    <div v-if="currentTab === 'orders'" class="tab-content">
-      <OrderStatusChart :status-revision="orderStatusRevision" />
-      <Pagination :page="orderPage" :total="orderTotal" :busy="loadingOrders" @change="changeOrderPage" />
-      <div v-if="loadingOrders" class="empty-state">ЗАВАНТАЖЕННЯ СПИСКУ ЗАМОВЛЕНЬ...</div>
-      <div v-else-if="ordersList.length === 0" class="empty-state">Список замовлень наразі порожній.</div>
-
-      <div v-else class="table-responsive">
-        <table class="admin-table">
-          <thead>
-            <tr>
-              <th>№</th>
-              <th>ДАТА</th>
-              <th>КЛІЄНТ</th>
-              <th>ТЕЛЕФОН / EMAIL</th>
-              <th>СКЛАД ЗАМОВЛЕННЯ</th>
-              <th>СУМА</th>
-              <th>СТАТУС</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="order in ordersList" :key="order.id">
-              <td><button @click="showOrder(order.id)">#{{ order.id }} · Деталі</button></td>
-              <td>{{ new Date(order.created_at).toLocaleDateString('uk-UA') }}</td>
-              <td><strong>{{ order.customer_name }}</strong></td>
-              <td>
-                <div>{{ order.customer_phone }}</div>
-                <small v-if="order.customer_email" class="sub-condition">{{ order.customer_email }}</small>
-              </td>
-              <td>
-                <ul class="order-items-bullet">
-                  <li v-for="(it, idx) in order.items" :key="idx">
-                    {{ it.product_name }} × {{ it.quantity }} ({{ it.price }} ₴)
-                  </li>
-                </ul>
-              </td>
-              <td><strong>{{ Number(order.total_amount).toFixed(2) }} ₴</strong></td>
-              <td>
-                <select
-                  class="status-select"
-                  :value="order.status"
-                  @change="changeOrderStatus(order.id, $event.target.value)"
+              <div class="previews-grid">
+                <div
+                  v-for="(img, index) in uploadedImages"
+                  :key="index"
+                  class="preview-card"
+                  :class="{ 'is-main': mainImageIndex === index }"
+                  @click="setMainImage(index)"
                 >
-                  <option value="новий" :disabled="order.status !== 'новий' && !(transitions[order.status] || []).includes('новий')">Новий</option>
-                  <option value="підтверджено" :disabled="order.status !== 'підтверджено' && !(transitions[order.status] || []).includes('підтверджено')">Підтверджено</option>
-                  <option value="відправлено" :disabled="order.status !== 'відправлено' && !(transitions[order.status] || []).includes('відправлено')">Відправлено</option>
-                  <option value="виконано" :disabled="order.status !== 'виконано' && !(transitions[order.status] || []).includes('виконано')">Виконано</option>
-                  <option value="скасовано" :disabled="order.status !== 'скасовано' && !(transitions[order.status] || []).includes('скасовано')">Скасовано</option>
-                </select>
-                <p>Оплата: {{ order.payment_status === 'unpaid' ? 'Не оплачено' : order.payment_status === 'unknown' ? 'Невідомо' : order.payment_status }}</p>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                  <img :src="img.preview" alt="Прев'ю" />
+                  <button type="button" class="btn-remove" @click.stop="removeImage(index)">✕</button>
+                  <span class="main-badge" v-if="mainImageIndex === index">ГОЛОВНА</span>
+                </div>
+              </div>
+            </div>
+
+            <p v-if="statusMessage" class="status-msg success">{{ statusMessage }}</p>
+            <p v-if="errorMessage" class="status-msg error">{{ errorMessage }}</p>
+
+            <button type="submit" class="submit-btn" :disabled="isSubmitting">
+              {{ isSubmitting ? 'ЗБЕРЕЖЕННЯ ДАНИХ...' : 'ОПУБЛІКУВАТИ ТОВАР' }}
+            </button>
+          </form>
+        </div>
+
+        <AdminOrders v-if="currentTab === 'orders'" />
+
+        <!-- Модальне вікно швидкого редагування товару -->
       </div>
     </div>
 
-    <section v-if="orderDetails && currentTab === 'orders'" class="account-page">
-      <button @click="orderDetails = null">Закрити деталі</button>
-      <OrderDetails :order="orderDetails" />
-      <StoreChat v-if="orderDetails.account_id" :key="orderDetails.account_id" :account-id="orderDetails.account_id" />
-    </section>
-
-    <!-- Модальне вікно швидкого редагування товару -->
     <div v-if="editingProduct" class="modal-overlay" @click.self="!galleryDirty && closeEditModal()">
       <div class="modal-box" role="dialog" aria-label="Редагування товару" @keydown.esc.prevent="closeEditModal">
-        <h2>РЕДАГУВАННЯ ТОВАРУ #{{ editingProduct.id }}</h2>
+        <h2>Редагування товару #{{ editingProduct.id }}</h2>
         <form id="product-edit-form" @submit.prevent="saveProductEdit" @input="fieldsSaved = false">
           <fieldset class="edit-fields" :disabled="savingEdit || galleryBusy">
             <ProductFields v-model="editingProduct" :categories="categories" prefix="edit" />
@@ -521,82 +390,16 @@ const deleteProduct = async (id) => {
           :images="originalProduct.images" :disabled="savingEdit" @update="updateProductPhotos"
           @busy-change="galleryBusy = $event" @dirty-change="galleryDirty = $event" />
         <div class="modal-actions">
-          <button type="button" class="btn-cancel" @click="closeEditModal" :disabled="savingEdit || galleryBusy">СКАСУВАТИ</button>
-          <button type="submit" form="product-edit-form" class="btn-save" :disabled="savingEdit || galleryBusy">ЗБЕРЕГТИ ДАНІ ТОВАРУ</button>
+          <button type="button" class="btn-cancel" @click="closeEditModal" :disabled="savingEdit || galleryBusy">Скасувати</button>
+          <button type="submit" form="product-edit-form" class="btn-save" :disabled="savingEdit || galleryBusy">Зберегти дані товару</button>
         </div>
       </div>
     </div>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.admin-panel {
-  max-width: 1100px;
-  margin: 0 auto;
-}
-
-.admin-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 2px solid var(--border-dark);
-  padding-bottom: 16px;
-  margin-bottom: 24px;
-}
-
-.admin-header h1 {
-  font-size: 1.6rem;
-  font-weight: 900;
-  letter-spacing: -0.02em;
-  color: #111827;
-}
-
-.admin-header p {
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  font-weight: 600;
-  margin-top: 4px;
-}
-
-.btn-logout {
-  background: transparent;
-  border: 2px solid var(--border-dark);
-  color: #111827;
-  padding: 8px 16px;
-  font-weight: 800;
-  font-size: 0.75rem;
-  letter-spacing: 0.05em;
-  cursor: pointer;
-}
-
-.btn-logout:hover {
-  background: var(--border-dark);
-  color: #ffffff;
-}
-
-.admin-tabs {
-  flex-wrap: wrap;
-  display: flex;
-  gap: 8px;
-  margin-bottom: 24px;
-}
-
-.admin-tabs button {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  color: #374151;
-  padding: 12px 24px;
-  font-weight: 800;
-  font-size: 0.8rem;
-  letter-spacing: 0.05em;
-  cursor: pointer;
-}
-
-.admin-tabs button.active {
-  background: var(--border-dark);
-  color: #ffffff;
-  border-color: var(--border-dark);
-}
+.admin-section-title { margin-bottom: 14px; font-size: 1.42rem; }
 
 /* Таблиця списку товарів */
 .admin-table {
@@ -606,7 +409,11 @@ const deleteProduct = async (id) => {
   border: 1px solid var(--border);
 }
 
-.table-responsive { overflow-x: auto; }
+.table-responsive {
+  overflow-x: auto;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px !important;
+}
 
 .admin-table th, .admin-table td {
   padding: 12px 16px;
@@ -669,54 +476,37 @@ const deleteProduct = async (id) => {
   font-weight: 900;
 }
 
-.stock-toggle-btn {
-  padding: 6px 10px;
-  font-size: 0.7rem;
-  font-weight: 900;
-  border: none;
-  cursor: pointer;
-}
-
-.stock-toggle-btn.in-stock {
-  background-color: #ecfdf5;
-  color: #065f46;
-  border: 1px solid #a7f3d0;
-}
-
-.stock-toggle-btn.out-of-stock {
-  background-color: #fef2f2;
-  color: #991b1b;
-  border: 1px solid #fecaca;
-}
-
 .actions-cell {
-  display: flex;
-  gap: 6px;
+  white-space: nowrap;
 }
 
 .btn-action {
-  padding: 6px 10px;
-  font-size: 0.7rem;
-  font-weight: 800;
+  min-height: 36px;
+  padding: 6px 9px;
+  margin: 2px;
+  font-size: 0.8rem;
+  font-weight: 650;
   cursor: pointer;
-  border: none;
+  border: 1px solid var(--workspace-control);
+  border-radius: 5px !important;
+  background: var(--workspace-surface);
 }
 
 .btn-action.edit {
-  background: #111827;
-  color: #fff;
+  color: var(--workspace-ink);
 }
 
 .btn-action.delete {
-  background: #dc2626;
-  color: #fff;
+  color: #992626;
+  border-color: #ce9b9b;
 }
 
 /* Форма додавання */
 .product-form {
   background: #ffffff;
   border: 1px solid var(--border);
-  padding: 28px;
+  padding: clamp(14px, 3vw, 28px);
+  border-radius: 8px !important;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -776,11 +566,13 @@ input:focus, select:focus, textarea:focus {
 .upload-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 16px;
   margin-bottom: 12px;
 }
 
 .file-input {
+  max-width: 100%;
   border: 1px dashed #9ca3af;
   padding: 8px;
   background: #f9fafb;
@@ -852,7 +644,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .submit-btn {
-  background: var(--accent-orange);
+  background: var(--workspace-accent);
   color: #ffffff;
   border: none;
   padding: 14px;
@@ -864,7 +656,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .submit-btn:hover {
-  background: var(--accent-orange-hover);
+  background: #8f3816;
 }
 
 .submit-btn:disabled {
@@ -958,22 +750,4 @@ input:focus, select:focus, textarea:focus {
   cursor: pointer;
 }
 
-.order-items-bullet {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  font-size: 0.8rem;
-}
-
-.order-items-bullet li {
-  padding: 2px 0;
-}
-
-.status-select {
-  padding: 4px 8px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  border: 1px solid var(--border);
-  background: #f9fafb;
-}
 </style>

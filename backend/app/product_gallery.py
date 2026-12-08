@@ -8,15 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.catalog_products import PRODUCT_ID_LIMIT
+from app.audit import field_changes, record_staff_event
 from app.database import get_db
 from app.models import Product, ProductImage
 from app.schemas import PositiveId, ProductImageResponse
 from app.staff_sessions import get_current_admin
 from app.uploads import MAX_PRODUCT_IMAGES, prepare_images, remove_unreferenced_uploads, write_upload
 
-router = APIRouter(prefix='/api/admin/products', tags=['product gallery'],
-                   dependencies=[Depends(get_current_admin)])
+router = APIRouter(prefix='/api/admin/products', tags=['product gallery'])
 Db = Annotated[AsyncSession, Depends(get_db)]
+Admin = Annotated[str, Depends(get_current_admin)]
 
 
 class ImageVersion(BaseModel):
@@ -44,6 +45,7 @@ async def update_product_gallery(
     edit: Annotated[str, Form(description='JSON gallery edit with expected image IDs and main flags, retained IDs, '
                                          'and either main_image_id or zero-based main_upload_index.')],
     db: Db,
+    admin: Admin,
     images: Annotated[list[UploadFile], File()] = [],
 ) -> ProductGallery:
     try:
@@ -74,8 +76,9 @@ async def update_product_gallery(
     retained = []
     try:
         async with db.begin():
-            locked_id = await db.scalar(select(Product.id).where(Product.id == product_id).with_for_update())
-            if locked_id is None:
+            product = (await db.execute(select(Product.id, Product.name).where(Product.id == product_id)
+                                        .with_for_update())).one_or_none()
+            if product is None:
                 raise HTTPException(404, 'Товар не знайдено')
             current = (await db.scalars(select(ProductImage).where(ProductImage.product_id == product_id)
                                         .order_by(ProductImage.id))).all()
@@ -96,6 +99,13 @@ async def update_product_gallery(
                 db.add(image)
                 retained.append(image)
             await db.flush()
+            updated = {image.id: image.is_main for image in retained}
+            changes = field_changes(
+                {'photos': sorted(expected), 'main_photo': next((i for i, main in expected.items() if main), None)},
+                {'photos': sorted(updated), 'main_photo': next((i for i, main in updated.items() if main), None)},
+            )
+            if changes:
+                record_staff_event(db, admin, 'updated', 'gallery', product_id, resource_label=product.name, changes=changes)
     except Exception:
         await remove_unreferenced_uploads(db, uploaded_urls)
         raise

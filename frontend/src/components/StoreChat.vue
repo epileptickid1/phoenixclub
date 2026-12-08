@@ -10,6 +10,11 @@ const error = ref('');
 const busy = ref(false);
 const client = () => props.accountId ? api : customerApi;
 const path = () => props.accountId ? `/admin/conversations/${props.accountId}` : '/account/chat';
+const ownMessage = message => (message.sender === 'store') === Boolean(props.accountId);
+function sender(message) {
+  if (ownMessage(message)) return 'Ви';
+  return message.sender === 'store' ? 'PhoenixClub' : 'Клієнт';
+}
 let generation = 0;
 async function load(older = false) {
   const requestGeneration = ++generation;
@@ -31,18 +36,20 @@ async function send() {
 }
 </script>
 <template>
-  <section aria-label="Чат із магазином">
-    <div class="account-tabs"><button @click="load()">Оновити повідомлення</button><button v-if="before" @click="load(true)">Раніші повідомлення</button></div>
+  <section :aria-label="accountId ? 'Чат із клієнтом' : 'Чат із магазином'">
+    <div class="account-tabs chat-actions"><button @click="load()">Оновити повідомлення</button><button v-if="before" @click="load(true)">Раніші повідомлення</button></div>
     <p v-if="error" role="alert" class="account-error">{{ error }}</p>
-    <p v-if="!messages.length">Повідомлень поки немає. Напишіть магазину.</p>
-    <ol class="chat-messages" aria-live="polite">
-      <li v-for="message in messages" :key="message.id" :class="{ store: message.sender === 'store' }">
-        <strong>{{ message.sender === 'store' ? 'PHOENIXCLUB' : 'Клієнт' }}</strong>
-        <time>{{ new Date(message.created_at).toLocaleString('uk-UA') }}</time>
+    <p v-if="!messages.length" class="workspace-empty">Повідомлень поки немає.</p>
+    <ol v-else class="chat-messages" aria-live="polite">
+      <li v-for="message in messages" :key="message.id" :class="{ own: ownMessage(message) }">
+        <div class="chat-message-author">
+          <strong>{{ sender(message) }}</strong>
+          <time :datetime="message.created_at">{{ new Date(message.created_at).toLocaleString('uk-UA') }}</time>
+        </div>
         <p>{{ message.body }}</p>
       </li>
     </ol>
-    <form class="account-form" @submit.prevent="send">
+    <form class="account-form chat-form" @submit.prevent="send">
       <label>Повідомлення<textarea v-model="text" rows="3" maxlength="4000" required /></label>
       <button class="account-primary" :disabled="busy || !text.trim()">{{ busy ? 'Надсилання…' : 'Надіслати' }}</button>
     </form>
@@ -50,8 +57,19 @@ async function send() {
 </template>
 <style scoped>
 .chat-messages { list-style: none; padding: 0; display: grid; gap: 12px; max-height: 480px; overflow-y: auto; }
-.chat-messages li { border: 1px solid #ddd; padding: 14px; border-radius: 8px; margin-right: 32px; }
-.chat-messages .store { margin-right: 0; margin-left: 32px; background: #fff5ea; }
-.chat-messages p { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; }
-time { display: block; font-size: .8rem; margin-top: 4px; }
+.chat-actions { margin: 0 0 14px; }
+.chat-messages li {
+  margin-right: clamp(14px, 7vw, 42px);
+  padding: 12px 14px;
+  border: 1px solid var(--workspace-line, #dbe2e9);
+  border-radius: 8px;
+  background: #f5f7fa;
+}
+.chat-messages .own { margin-right: 0; margin-left: clamp(14px, 7vw, 42px); background: #fff1e9; }
+.chat-message-author { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; }
+.chat-messages p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0 0; }
+time { font-size: .8rem; color: var(--workspace-muted, #536274); }
+.chat-form { max-width: none; margin: 14px 0 0; gap: 10px; }
+.chat-form textarea { resize: vertical; }
+.chat-form button { justify-self: end; }
 </style>

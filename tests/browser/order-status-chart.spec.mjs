@@ -38,10 +38,10 @@ test('admin order chart displays labeled counts and recovers from failure and em
   await expect(chart.getByRole('status')).toHaveText('Поки немає замовлень.');
   await expect(chart.locator('.chart-total')).toHaveText('Усього за весь час 0');
 
-  await page.getByRole('button', { name: 'КЕРУВАННЯ ТОВАРАМИ', exact: true }).click();
+  await page.getByRole('button', { name: 'Товари', exact: true }).click();
   await expect(chart).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 840 });
-  await page.getByRole('button', { name: 'ЗАМОВЛЕННЯ', exact: true }).click();
+  await page.getByRole('button', { name: 'Замовлення', exact: true }).click();
   await expect(chart.locator('.chart-total')).toHaveText('Усього за весь час 12');
   await expect(chart.locator('dt')).toHaveText(byStatus.map(row => row.status));
   await expect(chart.locator('.status-count')).toHaveText(byStatus.map(row => String(row.count)));
