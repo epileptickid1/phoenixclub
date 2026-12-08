@@ -25,8 +25,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.auth import SECRET_KEY
-from app.config import ALLOWED_ORIGINS, CSRF_COOKIE, CUSTOMER_COOKIE, PUBLIC_URL, SECURE_COOKIES
+from app.audit import record_staff_event
+from app.auth import SECRET_KEY, active_staff_username
+from app.config import ALLOWED_ORIGINS, CSRF_COOKIE, CUSTOMER_COOKIE, PUBLIC_URL, SECURE_COOKIES, STAFF_COOKIE
 from app.database import get_db
 from app.models import Account, AccountIdentity, AccountSession
 from app.origins import normalize_origin
@@ -148,8 +149,21 @@ class HashedSessionStrategy(DatabaseStrategy):
         await super().destroy_token(hashlib.sha256(token.encode()).hexdigest(), user)
 
 
-def get_strategy(db: Db):
-    return HashedSessionStrategy(SQLAlchemyAccessTokenDatabase(db, AccountSession), SESSION_SECONDS)
+class CustomerSessionStore(SQLAlchemyAccessTokenDatabase):
+    def __init__(self, db: AsyncSession, staff_token: str | None):
+        super().__init__(db, AccountSession)
+        self.staff_token = staff_token
+
+    async def create(self, create_dict):
+        if self.staff_token and (admin := await active_staff_username(self.session, self.staff_token)):
+            account_id = create_dict['user_id']
+            # The session database commits both inserts together.
+            record_staff_event(self.session, admin, 'customer_signed_in', 'account', account_id, account_id=account_id)
+        return await super().create(create_dict)
+
+
+def get_strategy(db: Db, request: Request):
+    return HashedSessionStrategy(CustomerSessionStore(db, request.cookies.get(STAFF_COOKIE)), SESSION_SECONDS)
 
 
 transport = CookieTransport(cookie_name=CUSTOMER_COOKIE, cookie_max_age=SESSION_SECONDS,

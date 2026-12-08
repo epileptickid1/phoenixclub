@@ -4,6 +4,7 @@ import router from './router';
 import 'bootstrap/dist/css/bootstrap-grid.min.css';
 import './style.css';
 import './productLanding.css';
+import './workspace.css';
 
 const app = createApp(App);
 app.use(router);

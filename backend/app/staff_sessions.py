@@ -1,15 +1,14 @@
-import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from starlette.concurrency import run_in_threadpool
 
 from app.accounts import require_csrf
-from app.auth import (ACCESS_TOKEN_EXPIRE_MINUTES, LoginRequest, Token, authenticate_admin,
-                      create_access_token, staff_bearer, staff_identity, unauthorized)
+from app.auth import (ACCESS_TOKEN_EXPIRE_MINUTES, LoginRequest, Token, active_staff_username,
+                      authenticate_admin, create_access_token, staff_bearer, staff_token_digest, unauthorized)
 from app.config import SECURE_COOKIES, STAFF_COOKIE
 from app.database import AsyncSessionLocal
 from app.models import StaffSession
@@ -17,10 +16,6 @@ from app.rate_limits import limiter
 
 router = APIRouter(prefix='/api/auth', tags=['staff sessions'])
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(staff_bearer)]
-
-
-def digest(token):
-    return hashlib.sha256(token.encode()).hexdigest()
 
 
 async def request_token(request, credentials):
@@ -35,12 +30,10 @@ async def request_token(request, credentials):
 
 async def get_current_admin(request: Request, credentials: Credentials) -> str:
     token = await request_token(request, credentials)
-    identity = staff_identity(token)
     # End the auth transaction before a controller starts its own unit of work.
     async with AsyncSessionLocal() as db:
-        active = await db.scalar(select(StaffSession.token_digest).where(
-            StaffSession.token_digest == digest(token), StaffSession.expires_at > datetime.now(timezone.utc)))
-    if active is None:
+        identity = await active_staff_username(db, token)
+    if identity is None:
         raise unauthorized()
     return identity
 
@@ -58,8 +51,8 @@ async def login(request: Request, body: LoginRequest, browser: bool = False):
     async with AsyncSessionLocal.begin() as db:
         await db.execute(delete(StaffSession).where(StaffSession.expires_at <= now))
         if browser and (old_token := request.cookies.get(STAFF_COOKIE)):
-            await db.execute(delete(StaffSession).where(StaffSession.token_digest == digest(old_token)))
-        db.add(StaffSession(token_digest=digest(token), expires_at=expiry))
+            await db.execute(delete(StaffSession).where(StaffSession.token_digest == staff_token_digest(old_token)))
+        db.add(StaffSession(token_digest=staff_token_digest(token), expires_at=expiry))
     if not browser:
         return Token(access_token=token)
     response = Response(status_code=204, headers={'Cache-Control': 'no-store'})
@@ -74,7 +67,7 @@ async def logout(request: Request, credentials: Credentials):
     if credentials or request.cookies.get(STAFF_COOKIE):
         token = await request_token(request, credentials)
         async with AsyncSessionLocal.begin() as db:
-            await db.execute(delete(StaffSession).where(StaffSession.token_digest == digest(token)))
+            await db.execute(delete(StaffSession).where(StaffSession.token_digest == staff_token_digest(token)))
     response = Response(status_code=204, headers={'Cache-Control': 'no-store'})
     if not credentials:
         response.delete_cookie(STAFF_COOKIE, path='/api', httponly=True, secure=SECURE_COOKIES, samesite='strict')

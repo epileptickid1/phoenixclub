@@ -4,10 +4,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, or_, select
 from app.accounts import Db
+from app.audit import record_staff_event
 from app.staff_sessions import get_current_admin
 from app.models import Account, AccountAdminEvent, AccountSession
 
 router = APIRouter(prefix='/api/admin/customers', tags=['customer administration'], dependencies=[Depends(get_current_admin)])
+Admin = Annotated[str, Depends(get_current_admin)]
 
 
 def public_customer(row):
@@ -25,11 +27,13 @@ async def customers(db: Db, q: str = Query('', max_length=200), offset: int = Qu
 
 
 @router.get('/{account_id}')
-async def details(account_id: UUID, db: Db):
+async def details(account_id: UUID, db: Db, admin: Admin):
     row = await db.get(Account, account_id)
     if row is None:
         raise HTTPException(404, 'Клієнта не знайдено')
     history = (await db.scalars(select(AccountAdminEvent).where(AccountAdminEvent.account_id == account_id).order_by(AccountAdminEvent.id.desc()))).all()
+    record_staff_event(db, admin, 'viewed', 'account', account_id, account_id=account_id)
+    await db.commit()
     return {**public_customer(row), 'history': [{'id': e.id, 'actor': e.actor, 'active': e.active, 'reason': e.reason, 'created_at': e.created_at} for e in history]}
 
 
@@ -41,13 +45,15 @@ class AccessChange(BaseModel):
 
 
 @router.patch('/{account_id}/access')
-async def change_access(account_id: UUID, body: AccessChange, db: Db, admin: Annotated[str, Depends(get_current_admin)]):
+async def change_access(account_id: UUID, body: AccessChange, db: Db, admin: Admin):
     row = await db.scalar(select(Account).where(Account.id == account_id).with_for_update())
     if row is None:
         raise HTTPException(404, 'Клієнта не знайдено')
     if row.is_active != body.expected_active:
         raise HTTPException(409, 'Стан клієнта змінився. Оновіть сторінку.')
     if row.is_active != body.active:
+        record_staff_event(db, admin, 'updated', 'account', account_id, account_id=account_id,
+                           changes={'is_active': [row.is_active, body.active]})
         row.is_active = body.active
         await db.execute(delete(AccountSession).where(AccountSession.user_id == account_id))
         db.add(AccountAdminEvent(account_id=account_id, actor=admin, active=body.active, reason=body.reason))

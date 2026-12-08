@@ -24,11 +24,22 @@ async function approve() {
     <button v-if="!admin && repair.estimated_cost != null && ['accepted','in_transit_to_center','under_repair'].includes(repair.status) && !repair.quote_approved" :disabled="busy" @click="approve">Погоджую вартість {{ Number(repair.estimated_cost).toFixed(2) }} ₴</button>
     <p v-if="!admin">Погодьте вартість перед відправленням пристрою. Для скасування зв’яжіться з магазином телефоном; інструкції щодо відправлення уточніть у чаті.</p>
     <h3>Історія заявки</h3>
-    <ol class="event-timeline"><li v-for="event in repair.history" :key="event.id"><time>{{ new Date(event.created_at).toLocaleString('uk-UA') }}</time><strong>{{ repairLabels[event.status] || event.status }}</strong><p>{{ event.note }}</p><span v-if="event.quoted_cost != null">{{ Number(event.quoted_cost).toFixed(2) }} ₴</span></li></ol>
+    <ol class="event-timeline">
+      <li v-for="event in repair.history" :key="event.id">
+        <time>{{ new Date(event.created_at).toLocaleString('uk-UA') }}</time>
+        <strong>{{ repairLabels[event.status] || event.status }}</strong>
+        <small v-if="admin && event.actor">
+          {{ event.actor.startsWith('customer:') ? 'Клієнт' : event.actor.replace(/^admin:/, 'Адміністратор · ') }}
+        </small>
+        <p>{{ event.note }}</p>
+        <span v-if="event.quoted_cost != null">{{ Number(event.quoted_cost).toFixed(2) }} ₴</span>
+      </li>
+    </ol>
   </article>
 </template>
 <style scoped>
 .repair-detail { overflow-wrap: anywhere; }
+.event-timeline small { display: block; color: var(--workspace-muted, #536274); margin-top: 3px; }
 .repair-description { white-space: pre-wrap; }
 .repair-quote { padding: 20px; background: #fff4eb; margin: 24px 0; }
 .repair-quote h3 { margin: 0 0 12px; }

@@ -8,7 +8,6 @@ onMounted(loadCategories);
   <div class="home">
     <!-- Головний промо-банер -->
     <section class="gamestop-banner">
-      <div class="banner-badge">СПЕЦІАЛЬНА ПРОПОЗИЦІЯ</div>
       <h1>ІГРОВЕ ОБЛАДНАННЯ ТА ЕКСПЕРТНИЙ СЕРВІС</h1>
       <p>Оригінальні консолі нового покоління, ліцензійні диски та професійний компонентний ремонт.</p>
       <div class="banner-actions">

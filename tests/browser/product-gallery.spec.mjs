@@ -19,8 +19,9 @@ test('staff edit product data and photos independently, recover a gallery confli
     await page.setViewportSize({ width: 390, height: 844 });
     await installStaffSession(page, headers);
     await page.goto('/admin');
+    await expect(page.getByRole('columnheader', { name: 'Для зміни цін', exact: true })).toHaveCount(0);
     const row = page.locator('.admin-table tbody tr').filter({ hasText: name });
-    await row.getByRole('button', { name: 'РЕДАГУВАТИ', exact: true }).click();
+    await row.getByRole('button', { name: 'Редагувати', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Редагування товару' });
     const gallery = dialog.getByRole('group', { name: 'Фотографії товару' });
     await expect(gallery.getByText('Фотографій ще немає.')).toBeVisible();
@@ -32,9 +33,12 @@ test('staff edit product data and photos independently, recover a gallery confli
     await expect(gallery.locator('img').first()).toHaveJSProperty('naturalWidth', 1);
     await gallery.getByRole('radio', { name: 'Головне фото 2' }).check();
     await dialog.getByLabel('Назва товару').fill(name + ' edited');
-    await dialog.getByRole('button', { name: 'ЗБЕРЕГТИ ДАНІ ТОВАРУ', exact: true }).click();
+    await dialog.getByLabel('Ціна, грн', { exact: true }).fill('14.50');
+    await dialog.getByRole('button', { name: 'Зберегти дані товару', exact: true }).click();
     await expect(dialog.getByText('Дані товару збережено.')).toBeVisible();
-    expect(await loadProduct()).toMatchObject({ name: name + ' edited', images: [] });
+    const edited = await loadProduct();
+    expect(edited).toMatchObject({ name: name + ' edited', images: [] });
+    expect(Number(edited.price)).toBe(14.5);
     const savePhotos = gallery.getByRole('button', { name: 'Зберегти фото', exact: true });
     await savePhotos.click();
     await expect(gallery.getByRole('status')).toHaveText('Фотографії збережено.');

@@ -14,6 +14,11 @@ const routes = [
     component: () => import('./views/HomeView.vue'),
   },
   {
+    path: '/contacts',
+    name: 'contacts',
+    component: () => import('./views/ContactsView.vue'),
+  },
+  {
     path: '/category/:slug',
     name: 'category',
     component: () => import('./views/CategoryView.vue'),
@@ -32,8 +37,7 @@ const routes = [
   },
   {
     path: '/admin/categories',
-    component: () => import('./views/CategoryManagementView.vue'),
-    meta: { requiresAdmin: true },
+    redirect: { name: 'admin', query: { tab: 'categories' } },
   },
   {
     path: '/admin',

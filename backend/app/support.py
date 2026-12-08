@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.accounts import CurrentAccount, Db, require_csrf
+from app.audit import field_changes, record_staff_event
 from app.staff_sessions import get_current_admin
 from app.models import Account, Customer, RepairEvent, RepairRequest, StoreMessage
 from app.rate_limits import limiter
@@ -66,7 +67,11 @@ async def require_account(db, account_id):
 @router.get('/admin/conversations/{account_id}')
 async def store_messages(account_id: UUID, admin: Admin, db: Db, before: int | None = Query(None, ge=1)):
     await require_account(db, account_id)
-    return await messages(db, account_id, before)
+    conversation = await messages(db, account_id, before)
+    if before is None:
+        record_staff_event(db, admin, 'viewed', 'conversation', account_id, account_id=account_id)
+        await db.commit()
+    return conversation
 
 
 @router.post('/admin/conversations/{account_id}', status_code=201)
@@ -74,6 +79,8 @@ async def store_message(account_id: UUID, body: MessageBody, admin: Admin, db: D
     await require_account(db, account_id)
     message = StoreMessage(account_id=account_id, sender='store', body=body.body)
     db.add(message)
+    await db.flush()
+    record_staff_event(db, admin, 'message_sent', 'conversation', message.id, account_id=account_id)
     await db.commit()
     await db.refresh(message)
     return message_data(message)
@@ -206,7 +213,10 @@ async def admin_repairs(admin: Admin, db: Db, offset: int = Query(0, ge=0), stat
 
 @router.get('/admin/repairs/{repair_id}')
 async def admin_repair(repair_id: int, admin: Admin, db: Db):
-    return await repair_details(db, repair_id)
+    repair = await repair_details(db, repair_id)
+    record_staff_event(db, admin, 'viewed', 'repair', repair_id, account_id=repair['account_id'])
+    await db.commit()
+    return repair
 
 
 @router.patch('/admin/repairs/{repair_id}')
@@ -224,12 +234,15 @@ async def change_repair(repair_id: int, body: RepairChange, admin: Admin, db: Db
         raise HTTPException(409, 'Роботу призупинено до погодження клієнтом актуальної ціни')
     if body.status in ('rejected', 'cancelled') and not body.note:
         raise HTTPException(422, 'Вкажіть причину; для скасування — звернення клієнта телефоном')
+    original = {field: getattr(repair, field) for field in ('status', 'estimated_cost', 'quote_approved')}
     repair.status = body.status
     repair.revision += 1
     if body.status == 'accepted':
         if repair.estimated_cost != body.estimated_cost:
             repair.quote_approved = False
         repair.estimated_cost = body.estimated_cost
+    changes = field_changes(original, {field: getattr(repair, field) for field in original})
+    record_staff_event(db, admin, 'status_changed', 'repair', repair.id, account_id=repair.account_id, changes=changes)
     record(db, repair, f'admin:{admin}', body.note or 'Статус оновлено магазином')
     if repair.account_id:
         labels = {'accepted': 'Прийнято. Погодьте ціну в розділі ремонту перед відправленням пристрою',
@@ -254,6 +267,9 @@ async def revise_quote(repair_id: int, body: QuoteRevision, admin: Admin, db: Db
         raise HTTPException(409, 'Цю пропозицію вже не можна змінити; оновіть заявку')
     if repair.estimated_cost == body.estimated_cost:
         raise HTTPException(422, 'Вартість не змінилася')
+    original = {'estimated_cost': repair.estimated_cost, 'quote_approved': repair.quote_approved}
+    changes = field_changes(original, {'estimated_cost': body.estimated_cost, 'quote_approved': False})
+    record_staff_event(db, admin, 'updated', 'repair', repair.id, account_id=repair.account_id, changes=changes)
     repair.estimated_cost = body.estimated_cost
     repair.quote_approved = False
     repair.revision += 1
@@ -275,6 +291,8 @@ async def override_repair_status(repair_id: int, body: RepairOverride, admin: Ad
         raise HTTPException(409, 'Заявка змінилася. Оновіть її перед ручною зміною статусу.')
     if repair.status == body.status:
         raise HTTPException(422, 'Оберіть інший статус')
+    record_staff_event(db, admin, 'status_overridden', 'repair', repair.id, account_id=repair.account_id,
+                       changes={'status': [repair.status, body.status]})
     previous = STATUS_LABELS.get(repair.status, repair.status)
     repair.status = body.status
     repair.revision += 1
