@@ -19,6 +19,7 @@ cd "$checkout"
 [[ -d .git && -r .envs/app.env && -r .envs/azure.compose.yml ]] || fail 'The Azure checkout or its Compose settings are missing.'
 exec 9>/run/phoenixclub-deploy.lock
 flock -w 300 9 || fail 'Another deployment is running.'
+umask 022
 
 checkout_owner=$(stat -c '%U' .git)
 repo_git=(git)
@@ -55,7 +56,10 @@ current_revision=$("${repo_git[@]}" rev-parse HEAD)
 # Keep serving the current release while its replacement builds.
 "${compose[@]}" build migrate backend frontend
 "${compose[@]}" stop --timeout 30 frontend backend
-if ! COMPOSE_FILE="$compose_files" COMPOSE_PATH_SEPARATOR=: python3 scripts/backup.py --project "$project"; then
+if ! (
+    umask 077
+    COMPOSE_FILE="$compose_files" COMPOSE_PATH_SEPARATOR=: python3 scripts/backup.py --project "$project"
+); then
     "${compose[@]}" start backend frontend
     fail 'Backup failed. The previous containers were restarted.'
 fi
