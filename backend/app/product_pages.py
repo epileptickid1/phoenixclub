@@ -92,7 +92,7 @@ def page_shell(title: str, description: str, content: str, head: str = '', data:
 <html lang="uk">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="{escape(description)}"><title>{escape(title)}</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" href="/favicon.png">
 <link rel="stylesheet" href="/assets/shop.css">{head}</head>
 <body><div id="app">{content}</div>{scripts}</body>
 </html>'''
